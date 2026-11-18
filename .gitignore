@@ -1,0 +1,25 @@
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+node_modules/
+.next/
+.b4/
+var/
+dist/
+build/
+
+# Local runtime data and build caches
+*.log
+*.tsbuildinfo
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.db
+*.db-*
+server/workspace/private/

@@ -1,0 +1,6 @@
+- Read the active project's scene and user request
+- Generate or revise the scenario when requested
+- Save a structured mission plan when requested
+- Run AFSIM only after the user requests it and approves the operation
+- Analyze recorded simulation evidence; never invent outcomes
+- Preserve every run and strategy iteration

@@ -1,0 +1,26 @@
+{
+  "name": "afsim-planner-b4-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "next dev --hostname 127.0.0.1 -p 3011",
+    "build": "next build",
+    "start": "next start --hostname 127.0.0.1 -p 3011",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@b4run/ag-ui": "0.15.8",
+    "@copilotkit/react-core": "1.77.1",
+    "@copilotkit/runtime": "1.77.1",
+    "maplibre-gl": "5.24.0",
+    "next": "16.4.1",
+    "react": "19.2.8",
+    "react-dom": "19.2.8"
+  },
+  "devDependencies": {
+    "@types/node": "26.1.2",
+    "@types/react": "19.2.18",
+    "@types/react-dom": "19.2.4",
+    "typescript": "7.0.2"
+  }
+}

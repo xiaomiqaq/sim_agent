@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TrackLine>
+    <Info id="route_a3ba1a9d-dfae-439e-8feb-86791f6e8889">
+        <name>航线20240814111029</name>
+        <type>0</type>
+        <groupName></groupName>
+        <line color="(0,255,0)" alpha="63" width="101" rowColor="(255,0,0)"/>
+        <heightLine visiable="0" color="(72,144,8)" alpha="100" width="3"/>
+        <featureLine visiable="0" color="(72,144,8)" alpha="100" width="3"/>
+        <keyPoints>
+            <keyPoint type="IP" pitch="0" index="0" height="5120.0000000" roll="0" yaw="0" time="0" altitude="4979.1318271" text="" latitude="30.5640202" longitude="89.7833786"/>
+            <keyPoint type="TARGET" pitch="0" index="1" height="5120.0000000" roll="0" yaw="0" time="0" altitude="5121.6749270" text="" latitude="30.6533089" longitude="89.6023026"/>
+        </keyPoints>
+    </Info>
+</TrackLine>

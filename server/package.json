@@ -1,0 +1,25 @@
+{
+  "name": "afsim-planner-b4-server",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "b4 build && npm run start",
+    "check": "b4 check",
+    "typegen": "b4 typegen",
+    "build": "b4 build",
+    "start": "node --env-file-if-exists=.env scripts/start.mjs"
+  },
+  "dependencies": {
+    "@b4run/cli": "0.15.8",
+    "@b4run/sdk": "0.15.8",
+    "zod": "4.6.6"
+  },
+  "devDependencies": {
+    "@b4run/config-typescript": "0.15.8",
+    "@types/node": "26.1.2",
+    "typescript": "7.0.2"
+  }
+}

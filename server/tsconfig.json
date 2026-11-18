@@ -1,0 +1,8 @@
+{
+  "extends": "@b4run/config-typescript/node",
+  "compilerOptions": {
+    "noEmit": true,
+    "allowImportingTsExtensions": true
+  },
+  "include": ["src/**/*.ts", "b4.config.ts", ".b4/b4.generated.d.ts"]
+}

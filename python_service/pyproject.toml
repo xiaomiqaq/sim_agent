@@ -1,0 +1,18 @@
+[project]
+name = "afsim-planner-api"
+version = "0.1.0"
+description = "Python domain API for the independent AFSIM Planner"
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi==0.116.1",
+  "uvicorn[standard]==0.35.0",
+  "pydantic==2.11.7",
+  "python-dotenv==1.1.1",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

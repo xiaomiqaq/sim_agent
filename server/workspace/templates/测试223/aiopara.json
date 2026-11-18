@@ -1,0 +1,16 @@
+{
+    "para": [
+        {
+            "strStartAddress": "http://127.0.0.1:61303/daemon/startAlgorithmExe",
+            "cmdLine": "E:/hg/Project/TestProject/bin/Release/TestDemo.bat",
+            "strAddBatAddress": "http://127.0.0.1:61303/daemon/addBatFile",
+            "strBatContent": "QGVjaG8gb2ZmCmNkIC9kICV+ZHAwCgpzdGFydCAiIiAiRTovaGcvUHJvamVjdC9UZXN0UHJvamVjdC9iaW4vUmVsZWFzZS9UZXN0RGVtby5leGUi"
+        },
+        {
+            "strStartAddress": "http://127.0.0.1:61303/daemon/startAlgorithmExe",
+            "cmdLine": "E:/hg/Project/TestProject/bin/Release/DeliverPlanningService.bat",
+            "strAddBatAddress": "http://127.0.0.1:61303/daemon/addBatFile",
+            "strBatContent": "QGVjaG8gb2ZmCmNkIC9kICV+ZHAwCgpzdGFydCAiIiAiRTovaGcvUHJvamVjdC9UZXN0UHJvamVjdC9iaW4vUmVsZWFzZS9EZWxpdmVyUGxhbm5pbmdTZXJ2aWNlLmV4ZSI="
+        }
+    ]
+}
