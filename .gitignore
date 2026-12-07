@@ -23,3 +23,11 @@ build/
 *.db
 *.db-*
 server/workspace/private/
+/test_output/
+/web/public/world-z6.pmtiles
+
+# 部署产物（大二进制）不入库，deploy/ 中的脚本和文档正常提交
+/deploy/*.tar.gz*
+/deploy/*.wsl*
+/deploy/*.msi*
+/deploy/SHA256SUMS
