@@ -1,7 +1,7 @@
 import type { B4ToolContext } from "@b4run/sdk"
 import { createHash, randomUUID } from "node:crypto"
 import { spawn } from "node:child_process"
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises"
+import { cp, mkdir, readFile, stat, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { exportArtifact } from "./artifact-export.js"
 import { readProject, writeProject } from "./project-store.js"
@@ -101,6 +101,40 @@ function diskPath(relative:string){
   return target
 }
 
+function joinContained(root:string,relative:string){
+  const target=path.resolve(root,relative)
+  if(target===root||!target.startsWith(root+path.sep))throw new Error("Generated path escaped its root")
+  return target
+}
+
+/** Windows AFSIM executable launched through WSL interop: /mnt/c/.../mission.exe. */
+export function isWindowsExecutable(file:string){
+  return /\.exe$/i.test(file)
+}
+
+/** Translate an absolute POSIX path under /mnt/<drive>/ to its Windows drive form (C:\...). */
+export function toWindowsPath(posix:string):string|null{
+  const match=path.resolve(posix).match(/^\/mnt\/([a-zA-Z])(?:\/(.*))?$/)
+  if(!match)return null
+  return `${match[1]!.toUpperCase()}:\\${match[2]?match[2].split("/").join("\\"):""}`
+}
+
+/**
+ * Windows-visible staging root for AFSIM runs when the executable is a
+ * Windows binary: the process runs on Windows and only understands drive
+ * paths. AFSIM_WINDOWS_RUN_DIR wins; otherwise the executable's own drive.
+ */
+export function resolveWindowsStaging(exePath:string){
+  const configured=process.env.AFSIM_WINDOWS_RUN_DIR?.trim()
+  if(configured){
+    if(!toWindowsPath(configured))throw new Error("AFSIM_WINDOWS_RUN_DIR 必须是 /mnt/<盘符>/ 下的绝对路径")
+    return path.resolve(configured)
+  }
+  const drive=path.resolve(exePath).match(/^\/mnt\/([a-zA-Z])\//)
+  if(!drive)throw new Error("Windows 版 AFSIM 可执行文件需要位于 /mnt/<盘符>/ 下，或设置 AFSIM_WINDOWS_RUN_DIR")
+  return `/mnt/${drive[1]}/b4run-afsim-runs`
+}
+
 async function runExecutable(exe:string,args:string[],cwd:string,signal:AbortSignal,timeoutMs:number){
   return await new Promise<{code:number|null;stdout:string;stderr:string;timedOut:boolean}>((resolve,reject)=>{
     const child=spawn(exe,args,{cwd,windowsHide:true,stdio:["ignore","pipe","pipe"]})
@@ -125,7 +159,8 @@ export async function executeScenario(ctx:B4ToolContext,input:{endTimeSeconds?:n
   const endTime=input.endTimeSeconds??7200
   if(!Number.isInteger(endTime)||endTime<1||endTime>86400)throw new Error("Simulation end time must be 1–86400 seconds")
   const runId=randomUUID(),runRelative=`${project.scenarioPath}/runs/${new Date().toISOString().replace(/[-:]/g,"").replace(/\.\d{3}Z$/, "Z")}-${runId.slice(0,8)}`
-  const runDir=diskPath(runRelative)
+  const windowsMode=isWindowsExecutable(missionPath)
+  const runDir=windowsMode?joinContained(resolveWindowsStaging(missionPath),runRelative):diskPath(runRelative)
   const scene=project.scene as unknown as {platforms?:Platform[]}
   const projectInput = renderWsfProject(scene.platforms ?? [], endTime)
   const inputFiles = Object.keys(projectInput)
@@ -134,11 +169,17 @@ export async function executeScenario(ctx:B4ToolContext,input:{endTimeSeconds?:n
     await mkdir(path.dirname(file), { recursive: true })
     await writeFile(file, contents, "utf8")
   }
-  const scenarioPath = path.join(runDir, "scenario.txt")
+  const scenarioFile = path.join(runDir, "scenario.txt")
   const projectEntryPath = `${runRelative}/scenario.txt`
+  const scenarioArgFor=(exe:string)=>{
+    if(!isWindowsExecutable(exe))return scenarioFile
+    const translated=toWindowsPath(scenarioFile)
+    if(!translated)throw new Error("AFSIM 运行目录无法转换为 Windows 路径")
+    return translated
+  }
   const inputHash = createHash("sha256").update(JSON.stringify(projectInput)).digest("hex")
   const startedAt=new Date().toISOString(),started=Date.now()
-  const manifest={runId,projectId:project.projectId,status:"running",scenarioPath:project.scenarioPath,runPath:runRelative,projectEntryPath,inputFiles,command:[missionPath,"-es",scenarioPath],inputSha256:inputHash,endTimeSeconds:endTime,startedAt}
+  const manifest={runId,projectId:project.projectId,status:"running",scenarioPath:project.scenarioPath,runPath:runRelative,projectEntryPath,inputFiles,command:[missionPath,"-es",scenarioArgFor(missionPath)],execDir:runDir,inputSha256:inputHash,endTimeSeconds:endTime,startedAt}
   await writeFile(path.join(runDir,"manifest.json"),JSON.stringify(manifest,null,2)+"\n","utf8")
   let status="failed",exitCode:number|null=null,error:string|undefined,stdout="",stderr="",timedOut=false
   let stdoutPath: string | null = null
@@ -146,7 +187,8 @@ export async function executeScenario(ctx:B4ToolContext,input:{endTimeSeconds?:n
   try{
     const checker=process.env.AFSIM_SCENARIO_CHECK_EXE
     if (checker) {
-      const checked = await runExecutable(path.resolve(checker), [scenarioPath], runDir, ctx.signal, 60_000)
+      const checkerExe=path.resolve(checker)
+      const checked = await runExecutable(checkerExe, [scenarioArgFor(checkerExe)], runDir, ctx.signal, 60_000)
       await writeFile(path.join(runDir, "scenario-check.stdout.log"), checked.stdout, "utf8")
       stdoutPath = `${runRelative}/scenario-check.stdout.log`
       await writeFile(path.join(runDir, "scenario-check.stderr.log"), checked.stderr, "utf8")
@@ -155,7 +197,7 @@ export async function executeScenario(ctx:B4ToolContext,input:{endTimeSeconds?:n
         throw new Error("scenario_check failed; read stdoutPath for details")
       }
     }
-    const result=await runExecutable(missionPath,["-es",scenarioPath],runDir,ctx.signal,300_000)
+    const result=await runExecutable(missionPath,["-es",scenarioArgFor(missionPath)],runDir,ctx.signal,300_000)
     stdout=result.stdout;stderr=result.stderr;exitCode=result.code;timedOut=result.timedOut
     await writeFile(path.join(runDir, "stdout.log"), stdout, "utf8")
     stdoutPath = `${runRelative}/stdout.log`
@@ -172,6 +214,13 @@ export async function executeScenario(ctx:B4ToolContext,input:{endTimeSeconds?:n
   const record={runId,projectId:project.projectId,status,progress:error??status,exitCode,durationMs,afsimVersion,summary:analysis,projectEntryPath,inputFiles,stdoutPath,stderrPath,error}
   const finished={...manifest,...record,finishedAt:new Date().toISOString(),timedOut,analysis}
   await writeFile(path.join(runDir,"manifest.json"),JSON.stringify(finished,null,2)+"\n","utf8")
+  if(windowsMode){
+    // Windows AFSIM runs in a drive staging directory; sync the complete run
+    // record back into the B4 workspace so the audit trail stays canonical.
+    const workspaceRunDir=diskPath(runRelative)
+    await mkdir(workspaceRunDir,{recursive:true})
+    await cp(runDir,workspaceRunDir,{recursive:true})
+  }
   const exported = await exportArtifact("scenario-runs", runRelative)
   const result = { ...record, ...exported }
   const round=project.iterations.length+1
