@@ -1,0 +1,57 @@
+.card {
+  container-type: inline-size;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.card[data-selected="true"] { border-color: #5e9bb7; }
+.card header { border-bottom: 1px solid var(--line); }
+.card header h4 { font-size: 13px; white-space: normal; }
+.card header small, .card header span, .card details summary { font-size: 11px; }
+.card details b, .card details p, .card details li { font-size: 12px; }
+
+.facts {
+  display: grid;
+  grid-template-columns: 1fr 0.8fr 1.2fr;
+  padding: 14px 0;
+}
+
+.facts section { padding: 0 16px; min-width: 0; }
+.facts section + section { border-left: 1px solid var(--line); }
+.facts span { display: block; color: #99acb7; font-size: 11px; margin-bottom: 3px; }
+.facts p { margin: 3px 0 0; color: #bfd0db; white-space: pre-wrap; }
+.facts b { color: #e2ebf1; }
+
+.advice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: #b4c6ce;
+  background: #172530;
+  padding: 10px 16px;
+}
+
+.advice b { color: #8dcced; padding-right: 6px; }
+.advice button {
+  flex: none;
+  color: #c9e8f7;
+  background: transparent;
+  border: 1px solid #496d80;
+  border-radius: 6px;
+  padding: 5px 10px;
+  cursor: pointer;
+  font-size: 11px;
+}
+
+.advice button:hover, .advice button[aria-pressed="true"] { background: #254358; }
+.advice button:focus-visible { outline: 2px solid #93d9ff; }
+
+@container (max-width: 530px) {
+  .facts { grid-template-columns: 1fr; gap: 12px; }
+  .facts section + section { border-left: none; }
+  .advice { flex-wrap: wrap; }
+  .card header { flex-wrap: wrap; }
+}

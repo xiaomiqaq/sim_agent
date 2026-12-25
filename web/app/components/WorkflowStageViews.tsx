@@ -1,6 +1,8 @@
 "use client"
 
 import { useState, type ReactNode } from "react"
+import { executionStatus, roundReview } from "../../lib/round-review"
+import styles from "./round-review.module.css"
 import { savedPlanScene, type SceneViews } from "../../lib/plan-scene"
 import { ScenarioMap } from "./ScenarioMap"
 import type { MapViewSettings } from "./ui-settings"
@@ -20,13 +22,13 @@ type IterationData = {
   objectives: Array<{ goal: string; status: string; detail: string }> | null
   createdAt: string
 }
-type RunData = { runId: string; status: string; progress: string; exitCode: number | null; durationMs: number | null; summary: Record<string, unknown> | null; error?: string | null }
+type RunData = { runId: string; status: string; progress: string; exitCode: number | null; durationMs: number | null; summary: Record<string, unknown> | null; error?: string | null; stdoutPath?: string; stderrPath?: string; planPath?: string; scenarioId?: string; afsimVersion?: string }
 type ProjectData = SceneViews & { title?: string; plan?: Record<string, unknown> | null; scenarioPath?: string | null }
 
 const stageCopy: Record<WorkflowStage, { index: string; eyebrow: string; title: string; description: string }> = {
   plan: { index: "02", eyebrow: "MISSION PLAN", title: "任务规划", description: "整理任务意图、约束和执行任务，形成可追溯的计划版本。" },
   run: { index: "03", eyebrow: "SIMULATION RUN", title: "运行想定", description: "检查运行输入，查看仿真状态和每次运行的记录。" },
-  analyze: { index: "04", eyebrow: "RESULT ANALYSIS", title: "结果分析", description: "从仿真事件中查看探测、武器事件和目标达成情况。" },
+  analyze: { index: "04", eyebrow: "RESULT ANALYSIS", title: "结果分析", description: "按轮查看策略、进程状态、已保存的评估和复核建议。" },
   revise: { index: "05", eyebrow: "STRATEGY REVISION", title: "策略修改", description: "结合每轮运行结果调整任务计划，并保留迭代记录。" },
 }
 
@@ -108,19 +110,23 @@ function RunPage({ project, runs }: { project: ProjectData | null; runs: RunData
 }
 
 function AnalysisPage({ runs, iterations }: { runs: RunData[]; iterations: IterationData[] }) {
-  const latest = runs[0]
+  const [selectedId, selectRun] = useState<string | null>(null)
+  const latest = runs.find(run => run.runId === selectedId) ?? runs[0]
+  const selectedRound = iterations.find(item => item.runId === latest?.runId)
+  const objectives = selectedRound?.objectives ?? []
   const detail = latest ? readRunSummary(latest.summary) : null
   const events = latest ? readEvents(latest.summary) : []
   const byType = detail?.byType ?? {}
   const eventTypes = Object.entries(byType).sort((a, b) => b[1] - a[1]).slice(0, 6)
   const runsById = new Map(runs.map((run) => [run.runId, run]))
-  return <StagePage stage="analyze" status={latest ? (latest.status === "succeeded" ? "有运行结果" : "运行未成功") : "等待运行"}>
-    {!latest ? <EmptyStage icon="04" title="运行完成后查看结果" description="此页面读取已保存的 AFSIM 运行记录。完成仿真后，Agent 可以继续分析事件并与任务目标对照。" prompts={["运行当前想定", "分析最近一次运行结果", "检查任务目标是否达成"]} /> : <>
+  return <StagePage stage="analyze" status={latest ? roundStatusLabel(latest.status) : "等待运行"}>
+    {!latest && !iterations.length ? <EmptyStage icon="04" title="运行完成后查看结果" description="此页面读取已保存的 AFSIM 运行记录。完成仿真后，Agent 可以继续分析事件并与任务目标对照。" prompts={["运行当前想定", "分析最近一次运行结果", "检查任务目标是否达成"]} /> : <>
       <section className="round-results-section">
-        <div className="round-results-heading"><div><span className="eyebrow">ROUND-BY-ROUND REVIEW</span><h3>每轮规划结果</h3></div><span>{iterations.length} 轮</span></div>
-        {iterations.length ? <div className="round-results-list">{iterations.map((iteration) => <RoundResultCard key={iteration.runId} iteration={iteration} run={runsById.get(iteration.runId)} />)}</div> : <div className="stage-empty-inline">目前还没有轮次规划记录。新运行会保存当轮计划、运行结果和失败原因。</div>}
+        <div className="round-results-heading"><div><span className="eyebrow">ROUND-BY-ROUND REVIEW</span><h3>逐轮策略与结果</h3></div><span>{iterations.length} 轮</span></div>
+        {iterations.length ? <div className="round-results-list">{iterations.map((iteration) => <RoundResultCard key={iteration.runId} iteration={iteration} run={runsById.get(iteration.runId)} selected={iteration.runId === latest?.runId} onSelect={() => selectRun(iteration.runId)} />)}</div> : <div className="stage-empty-inline">目前还没有轮次规划记录。新运行会保存当轮计划、运行结果和失败原因。</div>}
       </section>
-      <div className="analysis-run-banner"><div><span className="eyebrow">LATEST RUN</span><b>{latest.progress || latest.status}</b><small>{latest.runId}</small></div><StatusBadge status={latest.status} /></div>
+      {latest && <>
+      <div className="analysis-run-banner"><div><span className="eyebrow">{selectedRound ? `第 ${selectedRound.round} 轮 · 运行详情` : "运行详情"}</span><b>{latest.progress || latest.status}</b><small>{latest.runId}</small></div><StatusBadge status={latest.status} /></div>
       <div className="stage-metrics four">
         <Metric label="仿真时长" value={formatDuration(detail?.simulationDuration ?? 0)} detail="模拟时间" />
         <Metric label="记录事件" value={String(detail?.totalEvents ?? 0)} detail="条事件" />
@@ -131,48 +137,57 @@ function AnalysisPage({ runs, iterations }: { runs: RunData[]; iterations: Itera
         <div className="stage-card"><CardHeading eyebrow="EVENT DISTRIBUTION" title="事件类型" />
           {eventTypes.length ? <div className="event-bars">{eventTypes.map(([name, count]) => <div className="event-bar-row" key={name}><span>{name}</span><div><i style={{ width: `${Math.max(4, count / Math.max(1, ...eventTypes.map(([, n]) => n)) * 100)}%` }} /></div><b>{count}</b></div>)}</div> : <div className="stage-empty-inline">运行记录中没有可展示的事件分布。</div>}
         </div>
-        <div className="stage-card"><CardHeading eyebrow="OBJECTIVES" title="目标评估" trailing={`${iterations.reduce((sum, item) => sum + (item.objectives?.length ?? 0), 0)} 项`} />
-          {iterations.some((item) => item.objectives?.length) ? <div className="objective-list">{iterations.flatMap((item) => item.objectives ?? []).map((objective, index) => <div className="objective-item" key={`${objective.goal}-${index}`}><div><b>{objective.goal}</b><span className={`objective-${objective.status}`}>{objectiveStatus(objective.status)}</span></div><p>{objective.detail}</p></div>)}</div> : <div className="stage-empty-inline">还没有目标分析。可在对话中要求 Agent 对照计划评估运行结果。</div>}
+        <div className="stage-card"><CardHeading eyebrow="OBJECTIVES" title="目标评估" trailing={`${objectives.length} 项`} />
+          {objectives.length ? <div className="objective-list">{objectives.map((objective, index) => <div className="objective-item" key={`${objective.goal}-${index}`}><div><b>{objective.goal}</b><span className={`objective-${objective.status}`}>{objectiveStatus(objective.status)}</span></div><p>{objective.detail}</p></div>)}</div> : <div className="stage-empty-inline">还没有目标分析。可在对话中要求 Agent 对照计划评估运行结果。</div>}
         </div>
       </div>
       <div className="stage-card event-table-card"><CardHeading eyebrow="RECORDED EVENTS" title="关键事件" trailing={`${events.length} 条`} />
         {events.length ? <div className="event-table">{events.slice(0, 8).map((event, index) => <div className="event-row" key={`${event.type}-${index}`}><time>{formatDuration(event.time)}</time><b>{event.type}</b><span>{event.tracker || event.target || event.raw}</span></div>)}</div> : <div className="stage-empty-inline">没有关键事件记录；运行日志仍保存在工程文件中。</div>}
       </div>
+      </>}
     </>}
   </StagePage>
 }
 
-function RoundResultCard({ iteration, run }: { iteration: IterationData; run?: RunData }) {
-  const status = run?.status ?? iteration.status ?? (iteration.exitCode === 0 ? "succeeded" : iteration.exitCode == null ? "unknown" : "failed")
-  const summary = readRunSummary(run?.summary ?? iteration.summary)
+function RoundResultCard({ iteration, run, selected, onSelect }: {
+  iteration: IterationData
+  run?: RunData
+  selected: boolean
+  onSelect: () => void
+}) {
+  const { status, verdict, reason, advice, total, confirmed } = roundReview(iteration, run)
   const plan = iteration.plan
   const tasks = Array.isArray(plan?.tasks) ? plan.tasks.filter(isRecord) : []
-  const reason = run?.error || iteration.failureReason
-  const failed = status !== "succeeded" && status !== "unknown"
-  const reasonText = reason || (status === "succeeded" ? "无失败原因" : status === "unknown" ? "暂无运行结果" : "运行失败，但没有保存详细原因")
-  const steps = [
-    { label: "规划", done: Boolean(plan || iteration.strategy) },
-    { label: "仿真", done: Boolean(run || iteration.exitCode != null) },
-    { label: "结果", done: Boolean(iteration.objectives) },
-    { label: "失败原因", done: status === "succeeded" || Boolean(reason) },
-  ]
-  return <article className="round-result-card">
+  const elapsed = run?.durationMs ?? iteration.durationMs
+  return <article className={`round-result-card ${styles.card}`} data-selected={selected}>
     <header className="round-card-header">
-      <div className="round-card-title"><span className="round-number">{String(iteration.round).padStart(2, "0")}</span><div><h4>第 {iteration.round} 轮 · {iteration.strategy || "未命名规划"}</h4><small>更新于 {formatDateTime(iteration.createdAt)}</small></div></div>
-      <div className="round-card-actions"><RoundStatus status={status} /><span className="round-card-detail-hint">展开查看规划</span></div>
+      <div className="round-card-title">
+        <span className="round-number">{String(iteration.round).padStart(2, "0")}</span>
+        <div><h4>{iteration.strategy || "未记录策略"}</h4><small>{formatDateTime(iteration.createdAt)}</small></div>
+      </div>
+      <RoundStatus status={status} />
     </header>
-    <div className={`round-card-progress ${failed ? "failed" : status === "succeeded" ? "succeeded" : "pending"}`} />
-    <div className="round-workflow-steps">{steps.map((step, index) => <div className={step.done ? "round-step done" : "round-step"} key={step.label}><span>{step.done ? "✓" : index + 1}</span>{step.label}</div>)}</div>
-    <div className="round-card-facts">
-      <div className="round-fact plan-fact"><span className="round-fact-label">规划</span><b>{String(plan?.title ?? iteration.strategy ?? "规划快照未记录")}</b><p>{String(plan?.intent ?? (plan ? "未填写任务意图" : "这是旧轮次记录，当时没有保存独立规划快照。"))}</p><small>{plan ? `${tasks.length} 项任务` : "历史规划不可还原"}</small></div>
-      <div className="round-fact result-fact"><span className="round-fact-label">运行结果</span><b>{roundStatusLabel(status)}</b><p>{summary.detections} 次探测 · {summary.weaponEvents} 条武器事件</p><small>{formatDuration((run?.durationMs ?? iteration.durationMs ?? 0) / 1000)} · exit {run?.exitCode ?? iteration.exitCode ?? "—"}</small></div>
-      <div className={`round-fact failure-fact ${failed ? "has-failure" : ""}`}><span className="round-fact-label">失败原因</span><b>{failed ? "需要关注" : status === "succeeded" ? "无" : "待记录"}</b><p>{reasonText}</p></div>
+    <div className={styles.facts}>
+      <section><span>当轮规划</span><b>{String(plan?.title || "无计划快照")}</b><p>{String(plan?.intent || "未记录意图")}</p></section>
+      <section><span>目标评估</span><b>{verdict}</b>
+        <p>{status === "succeeded" && total ? `达成 ${confirmed} / ${total} 项 · ` : ""}{elapsed == null ? "时长未知" : formatDuration(elapsed / 1000)}</p>
+      </section>
+      <section><span>原因与依据</span><p>{reason}</p></section>
+    </div>
+    <div className={styles.advice}>
+      <span><b>复核建议</b> {advice}</span>
+      {run && <button type="button" aria-pressed={selected} onClick={onSelect}
+        aria-label={`查看第 ${iteration.round} 轮事件`}>{selected ? "已选中" : "查看本轮事件"}</button>}
     </div>
     <details className="round-card-details"><summary>查看完整规划与结果</summary><div className="round-detail-content">
       <div><b>规划约束</b><p>{String(plan?.constraints ?? (plan ? "没有单独记录约束。" : "历史轮次未保存计划快照。"))}</p></div>
       <div><b>当轮任务</b>{tasks.length ? <ul>{tasks.map((task, index) => <li key={index}>{String(task.name ?? task.goal ?? `任务 ${index + 1}`)}{task.phase ? ` · ${String(task.phase)}` : ""}</li>)}</ul> : <p>{plan ? "计划中没有任务条目。" : "历史轮次未保存任务明细。"}</p>}</div>
       <div><b>目标评估</b>{iteration.objectives?.length ? <ul>{iteration.objectives.map((objective, index) => <li key={index}>{objectiveStatus(objective.status)} · {objective.goal}：{objective.detail}</li>)}</ul> : <p>此轮尚未执行目标评估。</p>}</div>
-      <div><b>运行编号</b><p className="round-run-id">{iteration.runId}</p></div>
+      <div><b>运行编号</b><p className="round-run-id">{iteration.runId}</p>
+        <p>退出码 {run?.exitCode ?? iteration.exitCode ?? "未记录"}</p>
+        {run?.stderrPath && <p>错误日志 {run.stderrPath}</p>}
+        {run?.stdoutPath && <p>输出日志 {run.stdoutPath}</p>}
+      </div>
     </div></details>
   </article>
 }
@@ -185,7 +200,7 @@ function RevisionPage({ project, iterations }: { project: ProjectData | null; it
       <div className="revision-layout">
         <div className="revision-timeline">{iterations.map((item, index) => <article className="revision-card" key={item.id ?? item.runId}>
           <div className="revision-marker"><span>{String(item.round).padStart(2, "0")}</span>{index < iterations.length - 1 && <i />}</div>
-          <div className="stage-card revision-card-body"><div className="revision-card-heading"><div><span className="eyebrow">ROUND {String(item.round).padStart(2, "0")}</span><h3>{item.strategy || `第 ${item.round} 轮策略`}</h3></div><StatusBadge status={item.exitCode === 0 ? "succeeded" : "failed"} /></div>
+          <div className="stage-card revision-card-body"><div className="revision-card-heading"><div><span className="eyebrow">ROUND {String(item.round).padStart(2, "0")}</span><h3>{item.strategy || `第 ${item.round} 轮策略`}</h3></div><StatusBadge status={executionStatus(item)} /></div>
             <div className="revision-meta"><span>{new Date(item.createdAt).toLocaleString("zh-CN")}</span><span>{formatDuration((item.durationMs ?? 0) / 1000)} 运行</span><span>exit {item.exitCode ?? "—"}</span></div>
             {item.objectives?.length ? <div className="revision-objectives">{item.objectives.map((objective, objectiveIndex) => <div className="objective-item" key={`${objective.goal}-${objectiveIndex}`}><div><b>{objective.goal}</b><span className={`objective-${objective.status}`}>{objectiveStatus(objective.status)}</span></div><p>{objective.detail}</p></div>)}</div> : <p className="revision-no-analysis">此轮尚未关联目标评估。</p>}
           </div>
@@ -220,7 +235,7 @@ function RunHistory({ runs }: { runs: RunData[] }) {
 }
 
 function StatusBadge({ status }: { status: string }) {
-  const label = status === "succeeded" ? "成功" : status === "running" ? "运行中" : status === "cancelled" ? "已取消" : status === "timed_out" ? "超时" : "失败"
+  const label = status === "succeeded" ? "成功" : status === "running" ? "运行中" : status === "cancelled" ? "已取消" : status === "timed_out" ? "超时" : status === "failed" ? "失败" : "未记录"
   return <span className={`status-badge ${status}`}>{label}</span>
 }
 
@@ -229,7 +244,7 @@ function RoundStatus({ status }: { status: string }) {
 }
 
 function roundStatusLabel(status: string) {
-  return status === "succeeded" ? "运行成功" : status === "running" ? "运行中" : status === "cancelled" ? "已取消" : status === "timed_out" ? "运行超时" : status === "failed" ? "运行失败" : "待运行"
+  return status === "succeeded" ? "运行成功" : status === "running" ? "运行中" : status === "cancelled" ? "已取消" : status === "timed_out" ? "运行超时" : status === "failed" ? "运行失败" : "状态未知"
 }
 
 function formatDateTime(value: string) {
@@ -242,7 +257,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function readRunSummary(summary: Record<string, unknown> | null) {
-  const detail = isRecord(summary?.summary) ? summary.summary : {}
+  const detail = isRecord(summary?.summary) ? summary.summary : summary ?? {}
   return {
     totalEvents: numberValue(detail.totalEvents),
     detections: numberValue(detail.detections),
