@@ -2,12 +2,10 @@
 
 import argparse
 import asyncio
-import ipaddress
 import re
 import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
-from urllib.parse import urlsplit
 
 import httpx
 from mcp import ClientSession, StdioServerParameters
@@ -15,6 +13,7 @@ from mcp.client.stdio import stdio_client
 from mcp.client.streamable_http import streamable_http_client
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .mcp_config import effective, endpoint
 from .storage import Settings, dump
 
 
@@ -33,19 +32,6 @@ class SamplingRequest(BaseModel):
 class Schedule(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     intervalSeconds: int = Field(ge=1, le=3599)
-
-
-def endpoint(url):
-    parts = urlsplit(url)
-    if not parts.hostname or parts.username is not None or parts.fragment or parts.query:
-        raise ValueError("请配置不含凭据、查询参数或片段的 MCP 地址")
-    try:
-        local = ipaddress.ip_address(parts.hostname).is_loopback
-    except ValueError:
-        local = parts.hostname == "localhost"
-    if parts.scheme != "https" and not (local and parts.scheme == "http"):
-        raise ValueError("远程 MCP 需要 HTTPS，本机可使用 HTTP")
-    return url
 
 
 @asynccontextmanager
@@ -69,7 +55,8 @@ async def transport(settings):
         raise ValueError("MCP 未启用或配置无效")
 
 
-async def query(settings, request=None):
+async def query(settings, request=None, *, config=None):
+    settings = effective(settings, config)
     mode = settings.get("AFSIM_MCP_MODE", "demo")
     name = settings.get("AFSIM_MCP_TOOL", "plan_sampling") if mode == "http" else "plan_sampling"
     if not re.fullmatch(r"[a-zA-Z0-9_.-]{1,128}", name):

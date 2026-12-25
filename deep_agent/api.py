@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from .conversation import stream, validate_resume
 from .history import History
+from .mcp_config import settings_router
 from .protocol import uid
 from .storage import Project, Settings, validate_id
 
@@ -66,6 +67,7 @@ def create_app(settings=None):
             app.state.history.db.close()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None)
+    app.include_router(settings_router(settings))
     service = app.state
 
     def principal(request: Request):
