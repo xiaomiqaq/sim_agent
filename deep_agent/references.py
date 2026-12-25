@@ -102,3 +102,25 @@ def search(base: Path, source: Source, query: str):
         if len(hits) == MAX_HITS:
             break
     return {"available": bool(roots), "source": source, "hits": hits}
+
+
+if __name__ == "__main__":
+    import argparse
+
+    cli = argparse.ArgumentParser(description="离线检索本地 AFSIM 文档或示例")
+    cli.add_argument("query", help="需要匹配的术语")
+    cli.add_argument("--source", choices=("docs", "demos"), default="docs")
+    cli.add_argument("--context", action="store_true", help="显示匹配行的上下文")
+    args = cli.parse_args()
+    try:
+        result = search(Path(__file__).resolve().parent, args.source, args.query)
+    except (ValueError, OSError) as error:
+        cli.error(str(error))
+    if not result["available"]:
+        cli.error("本地资料目录不存在或无法访问")
+    if not result["hits"]:
+        cli.exit(1, "没有找到匹配项\n")
+    for hit in result["hits"]:
+        print(f"deep_agent/{hit['path']}:{hit['line']}")
+        if args.context:
+            print(hit["excerpt"], end="\n\n")
