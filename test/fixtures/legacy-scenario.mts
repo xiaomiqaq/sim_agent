@@ -1,7 +1,8 @@
+// Regression fixture only. Production source authoring lives in deep_agent/afsim_agent.py.
 import type { B4ToolContext, ToolDisplay } from "@b4run/sdk"
-import { readProject, writeProject } from "../../../lib/project-store.js"
-import { generateScenarioFiles } from "../../../lib/scenario-generator.js"
-import type { ScenarioArea, ScenarioPlatform } from "../../../lib/domain.js"
+import { readProject, writeProject } from "../../server/src/lib/project-store.js"
+import { generateScenarioFiles } from "../../server/src/lib/scenario-generator.js"
+import type { ScenarioArea, ScenarioPlatform } from "../../server/src/lib/domain.js"
 
 interface ScenarioResult {
   ok: true

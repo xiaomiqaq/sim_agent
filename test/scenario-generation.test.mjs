@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/
 import os from "node:os"
 import path from "node:path"
 import { test } from "node:test"
-import generateScenario from "../server/src/app/afsim/tools/generateScenario.ts"
+import legacyScenario from "./fixtures/legacy-scenario.mts"
 
 test("saves and exports empty and stationary scenes from a synthetic XML template", async () => {
   const previousCwd = process.cwd()
@@ -31,7 +31,7 @@ test("saves and exports empty and stationary scenes from a synthetic XML templat
     await fs.writeFile("templates/测试223/TrackLines/绥中测试.xml", "<TrackLine><Info><keyPoints></keyPoints></Info></TrackLine>")
 
     const ctx = { threadId: "empty-scene-test", principal: { id: "synthetic" }, fs }
-    const { result, state } = await generateScenario({ title: "空场景", deployment: [], areas: [] }, ctx)
+    const { result, state } = await legacyScenario({ title: "空场景", deployment: [], areas: [] }, ctx)
     assert.equal(result.ok, true)
     assert.equal(result.models, 0)
     assert.equal(result.tracks, 0)
@@ -45,7 +45,7 @@ test("saves and exports empty and stationary scenes from a synthetic XML templat
     const projectPath = path.posix.join(path.posix.dirname(result.scenarioPath), "..", "project.json")
     assert.equal(JSON.parse(await fs.readFile(projectPath)).scenarioPath, result.scenarioPath)
 
-    const stationary = await generateScenario({
+    const stationary = await legacyScenario({
       title: "静止测试场景",
       deployment: [{ name: "测试标记", side: "white", position: "0, 0", stationary: true }],
       areas: [],
