@@ -1,0 +1,8 @@
+.uv-cache/
+.venv/
+fixture-*/
+data/
+resources/测试223/
+afsim_doc/
+afsim_demo/
+afsim_demos/
