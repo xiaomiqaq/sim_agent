@@ -1,6 +1,7 @@
 "use client"
 
 import { useState } from "react"
+import { McpSettings } from "./McpSettings"
 import { DEFAULT_MAP_SETTINGS, type MapViewSettings } from "./ui-settings"
 
 type SettingsDialogProps = {
@@ -10,7 +11,7 @@ type SettingsDialogProps = {
 }
 
 export function SettingsDialog({ settings, onChange, onClose }: SettingsDialogProps) {
-  const [tab, setTab] = useState<"map" | "agent">("map")
+  const [tab, setTab] = useState<"map" | "mcp" | "agent">("map")
 
   return (
     <div className="settings-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
@@ -21,9 +22,10 @@ export function SettingsDialog({ settings, onChange, onClose }: SettingsDialogPr
         </header>
         <nav className="settings-tabs" aria-label="配置分类">
           <button className={tab === "map" ? "settings-tab active" : "settings-tab"} onClick={() => setTab("map")}>地图</button>
+          <button className={tab === "mcp" ? "settings-tab active" : "settings-tab"} onClick={() => setTab("mcp")}>MCP</button>
           <button className={tab === "agent" ? "settings-tab active" : "settings-tab"} onClick={() => setTab("agent")}>Agent 与连接</button>
         </nav>
-        {tab === "map" ? (
+        {tab === "mcp" ? <McpSettings /> : tab === "map" ? (
           <div className="settings-content">
             <div className="settings-section-title"><b>默认视图</b><span>新建或没有场景数据时使用</span></div>
             <div className="settings-fields">
@@ -42,7 +44,10 @@ export function SettingsDialog({ settings, onChange, onClose }: SettingsDialogPr
             <div className="settings-note"><b>模型与密钥在服务端管理</b><p>为了避免在浏览器暴露 API Key，请在 WSL 的 <code>~/b4run-planner/server/.env</code> 中配置 <code>OPENAI_API_KEY</code> 和可选的 <code>B4_MODEL</code>，然后重启 B4 服务。</p></div>
           </div>
         )}
-        <footer className="settings-footer"><span>设置只保存在此浏览器</span><button className="settings-done" onClick={onClose}>完成</button></footer>
+        <footer className="settings-footer">
+          <span>{tab === "map" ? "地图设置保存在此浏览器" : tab === "mcp" ? "保存后对本机所有工程生效" : "后端设置在服务重启后生效"}</span>
+          <button className="settings-done" onClick={onClose}>{tab === "mcp" ? "关闭" : "完成"}</button>
+        </footer>
       </section>
     </div>
   )
