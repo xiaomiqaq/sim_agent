@@ -8,7 +8,7 @@ from unittest.mock import patch
 from .afsim_agent import draft_tools
 from .authoring import Draft, load_sources
 from .simulation import Run, simulate
-from .storage import Project, Settings
+from .storage import Project, Settings, configured
 
 VIEW = {"title": "实验", "platforms": [], "areas": []}
 
@@ -20,6 +20,13 @@ class AuthoringTests(unittest.IsolatedAsyncioTestCase):
         self.root = Path(tmp.name)
         self.project = Project(Settings(self.root, {}), "local", "first")
         self.draft = Draft(self.project, self.root)
+
+    def test_admin_checker_paths(self):
+        with self.assertRaises(ValueError):
+            configured("scenario_check.exe")
+        wsl = "/mnt/c/bin/scenario_check.exe"
+        expected = Path("C:/bin/scenario_check.exe")
+        self.assertEqual(configured(wsl), expected if expected.is_absolute() else Path(wsl))
 
     async def test_nested_write_clone_edit_and_verification(self):
         d = self.draft

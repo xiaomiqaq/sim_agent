@@ -48,6 +48,16 @@ def write_json(path, obj):
         temp.unlink(missing_ok=True)
 
 
+def configured(value):
+    """Accept existing WSL drive paths when the backend runs on Windows."""
+    if os.name == "nt":
+        value = re.sub(r"^/mnt/([a-zA-Z])/", r"\1:/", value)
+    path = Path(value)
+    if not path.is_absolute():
+        raise ValueError("AFSIM 程序和中转目录必须使用绝对路径")
+    return path
+
+
 def scoped(root, *parts):
     path = root
     for part in parts:

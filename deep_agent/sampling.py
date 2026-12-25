@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 
 from .planner_mcp import SamplingRequest, Schedule, query
-from .storage import dump, now, version, write_json
+from .storage import configured, dump, now, version, write_json
 
 LESSON = "sampling-clock-v1"
 
@@ -104,8 +104,8 @@ def write_inputs(folder, files):
 async def check_inputs(exe, folder):
     if not exe:
         return {"status": "not_configured"}
-    path = Path(exe)
-    if not path.is_absolute() or path.name.lower() != "scenario_check.exe" or not path.is_file():
+    path = configured(exe)
+    if path.name.lower() != "scenario_check.exe" or not path.is_file():
         raise ValueError("AFSIM_SCENARIO_CHECK_EXE 必须指向 scenario_check.exe")
     process = await asyncio.create_subprocess_exec(
         str(path),

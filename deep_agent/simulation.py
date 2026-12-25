@@ -18,7 +18,7 @@ from .authoring import PREFIX, eligibility, load_sources
 
 from .scenario import Input, classify, coordinate, validate_route
 from .sampling import LESSON, sampling_result, verify_lesson
-from .storage import copy_tree, dump, now, scoped, validate_id, version, write_json
+from .storage import configured, copy_tree, dump, now, scoped, validate_id, version, write_json
 
 
 class Run(Input):
@@ -120,14 +120,6 @@ def parse_events(lines):
             truncated=counts.total() > 200,
         ),
     )
-
-
-def configured(value):
-    value = re.sub(r"^/mnt/([a-zA-Z])/", r"\1:/", value)
-    path = Path(value)
-    if not path.is_absolute():
-        raise ValueError("AFSIM 程序和中转目录必须使用绝对路径")
-    return path
 
 
 async def execute(command, folder, prefix, timeout):
