@@ -113,7 +113,7 @@ export function AfsimWorkbench({ threadId, projects, onSelectProject, onCreatePr
           <section className="result-panel"><div className="result-heading"><div><span className="eyebrow">PROJECT OUTPUT</span><h2>场景实体</h2></div><span className="quiet-tag">{project?.scene ? "已保存" : "等待输入"}</span></div>
             {project?.scene ? <div className="entity-list">{(project.scene.platforms ?? []).map((p, i) => <div className="entity-row" key={`${String(p.name)}-${i}`}><span className={p.side === "blue" || p.side === "蓝方" ? "entity-dot blue" : "entity-dot red"} /><b>{String(p.name ?? `平台 ${i + 1}`)}</b><small>{String(p.type ?? "AFSIM platform")}</small><span>{p.lat != null && p.lon != null ? `${String(p.lat)}, ${String(p.lon)}` : "位置已记录"}</span></div>)}</div> : <div className="empty-output">在对话中描述想定，生成后的平台、航迹和区域会显示在这里。</div>}
           </section>
-        </> : <WorkflowStageView stage={stage} project={project} runs={runs} iterations={iterations} />}
+        </> : <WorkflowStageView stage={stage} project={project} runs={runs} iterations={iterations} mapSettings={mapSettings} />}
       <footer className="workspace-footer"><span>本地工程数据 · 版本化保存</span><span>{iterations.length} 轮记录 · AFSIM Planner / B4.run</span></footer>
       </section>
 

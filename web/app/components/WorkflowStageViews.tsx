@@ -1,7 +1,11 @@
-import type { ReactNode } from "react"
+"use client"
+
+import { useState, type ReactNode } from "react"
+import { savedPlanScene, type SceneViews } from "../../lib/plan-scene"
+import { ScenarioMap } from "./ScenarioMap"
+import type { MapViewSettings } from "./ui-settings"
 
 type WorkflowStage = "plan" | "run" | "analyze" | "revise"
-type SceneData = { title?: string; platforms?: Array<Record<string, unknown>>; areas?: Array<Record<string, unknown>> }
 type IterationData = {
   id?: number
   round: number
@@ -17,7 +21,7 @@ type IterationData = {
   createdAt: string
 }
 type RunData = { runId: string; status: string; progress: string; exitCode: number | null; durationMs: number | null; summary: Record<string, unknown> | null; error?: string | null }
-type ProjectData = { title?: string; plan?: Record<string, unknown> | null; scenarioPath?: string | null; scene?: SceneData | null }
+type ProjectData = SceneViews & { title?: string; plan?: Record<string, unknown> | null; scenarioPath?: string | null }
 
 const stageCopy: Record<WorkflowStage, { index: string; eyebrow: string; title: string; description: string }> = {
   plan: { index: "02", eyebrow: "MISSION PLAN", title: "任务规划", description: "整理任务意图、约束和执行任务，形成可追溯的计划版本。" },
@@ -26,14 +30,23 @@ const stageCopy: Record<WorkflowStage, { index: string; eyebrow: string; title: 
   revise: { index: "05", eyebrow: "STRATEGY REVISION", title: "策略修改", description: "结合每轮运行结果调整任务计划，并保留迭代记录。" },
 }
 
-export function WorkflowStageView({ stage, project, runs, iterations }: { stage: WorkflowStage; project: ProjectData | null; runs: RunData[]; iterations: IterationData[] }) {
-  if (stage === "plan") return <PlanPage project={project} />
+export function WorkflowStageView({ stage, project, runs, iterations, mapSettings }: {
+  stage: WorkflowStage
+  project: ProjectData | null
+  runs: RunData[]
+  iterations: IterationData[]
+  mapSettings: MapViewSettings
+}) {
+  if (stage === "plan") return <PlanPage project={project} settings={mapSettings} />
   if (stage === "run") return <RunPage project={project} runs={runs} />
   if (stage === "analyze") return <AnalysisPage runs={runs} iterations={iterations} />
   return <RevisionPage project={project} iterations={iterations} />
 }
 
-function PlanPage({ project }: { project: ProjectData | null }) {
+function PlanPage({ project, settings }: { project: ProjectData | null; settings: MapViewSettings }) {
+  const [fitRequest, fit] = useState(0)
+  const [mapStatus, setMapStatus] = useState("加载底图中")
+  const scene = savedPlanScene(project)
   const plan = project?.plan
   const tasks = Array.isArray(plan?.tasks) ? plan.tasks.filter(isRecord) : []
   return <StagePage stage="plan" status={plan ? "计划已保存" : "等待规划"}>
@@ -41,8 +54,20 @@ function PlanPage({ project }: { project: ProjectData | null }) {
       <div className="stage-metrics three">
         <Metric label="计划状态" value="已保存" detail="版本化记录" accent="green" />
         <Metric label="任务数量" value={String(tasks.length)} detail="个执行任务" />
-        <Metric label="关联想定" value={project?.scene ? "已关联" : "未生成"} detail={project?.scene?.title ?? "先生成初始态势"} />
+        <Metric label="关联场景" value={scene ? "已关联" : "未关联"} detail={scene?.title || "未记录可用的场景版本"} />
       </div>
+      {scene && <section aria-label="保存计划时的场景">
+        <div className="map-toolbar">
+          <div><b>规划时的态势</b><span> · {scene.title} · {scene.platforms?.length ?? 0} 个平台</span></div>
+          <div><span className="map-mode">{mapStatus}</span>
+            <button className="small-button" onClick={() => fit(n => n + 1)}>适应视图</button>
+          </div>
+        </div>
+        <div className="map-frame" style={{height: "clamp(250px, 34vh, 440px)"}}>
+          <ScenarioMap {...{ scene, settings, fitRequest, onStatus: setMapStatus }} />
+          <div className="map-legend">场景版本 {project?.planSceneRef}</div>
+        </div>
+      </section>}
       <div className="plan-layout">
         <div className="stage-card plan-narrative">
           <CardHeading eyebrow="MISSION INTENT" title={String(plan.title ?? "任务意图")} />
