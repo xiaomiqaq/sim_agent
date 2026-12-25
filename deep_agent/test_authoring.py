@@ -1,0 +1,82 @@
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from .authoring import Draft, load_sources
+from .simulation import Run, simulate
+from .storage import Project, Settings
+
+VIEW = {"title": "实验", "platforms": [], "areas": []}
+
+
+class AuthoringTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.project = Project(Settings(self.root, {}), "local", "first")
+        self.draft = Draft(self.project, self.root)
+
+    async def test_nested_write_clone_edit_and_verification(self):
+        d = self.draft
+        d.write("scenario.txt", "include_once config/time/main.txt\n")
+        d.write("config/time/main.txt", "end_time 7 sec\n")
+        saved = await d.publish(VIEW)
+        self.assertEqual(saved["check"]["status"], "not_configured")
+        self.assertFalse(self.project.read()["runs"])
+        with self.assertRaises(ValueError):
+            d.write("extra.txt", "test")
+        ident = saved["scenarioId"]
+        copy = Draft(self.project, self.root / "clone")
+        copy.clone(ident)
+        copy.edit("config/time/main.txt", "7 sec", "8 sec")
+        new = await copy.publish(VIEW)
+        self.assertNotEqual(new["scenarioId"], ident)
+        self.assertEqual(load_sources(self.project, ident)["config/time/main.txt"], "end_time 7 sec\n")
+        other = Project(self.project.settings, "other", "first")
+        with self.assertRaises(FileNotFoundError):
+            load_sources(other, ident)
+        self.project.file("scenarios", ident, "scenario.txt").write_text("end_time 1 sec")
+        with self.assertRaisesRegex(ValueError, "摘要"):
+            await simulate(self.project, Run(scenarioId=ident), lambda message: None)
+
+    async def test_reject_paths_and_broken_includes(self):
+        for name in (
+            "../file.txt",
+            "/file.txt",
+            "a\\b.txt",
+            "C:/file.txt",
+            ".env",
+            "test.py",
+            "runs/file.txt",
+            "project.json",
+            "a/./b.txt",
+            "x.txt:other.txt",
+        ):
+            with self.assertRaises(ValueError):
+                self.draft.write(name, "bad")
+        for text in ("include ../external.txt", "include missing.txt", "include_once scenario.txt"):
+            self.draft.write("scenario.txt", text)
+            with self.assertRaises(ValueError):
+                await self.draft.publish(VIEW)
+        self.assertIsNone(self.project.read())
+
+    async def test_failed_check_can_be_fixed(self):
+        self.draft.write("scenario.txt", "end_time 3 sec")
+        with patch(
+            "deep_agent.authoring.check_inputs", return_value={"status": "failed", "log": "sample"}
+        ):
+            self.assertFalse((await self.draft.publish(VIEW))["ok"])
+        self.assertIsNone(self.project.read())
+        self.draft.edit("scenario.txt", "3 sec", "4 sec")
+        self.assertTrue((await self.draft.publish(VIEW))["ok"])
+
+    async def test_source_only_never_runs(self):
+        self.draft.write("scenario.txt", "custom_extension\nend_time 5 sec")
+        with patch("deep_agent.authoring.check_inputs") as checker:
+            result = await self.draft.publish(VIEW)
+            checker.assert_not_called()
+        self.assertEqual(result["check"]["status"], "source_only")
+        with self.assertRaisesRegex(ValueError, "仅保存源码"):
+            await simulate(self.project, Run(scenarioId=result["scenarioId"]), lambda message: None)

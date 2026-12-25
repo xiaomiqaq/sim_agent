@@ -14,6 +14,8 @@ from uuid import uuid4
 
 from pydantic import Field
 
+from .authoring import PREFIX, eligibility, load_sources
+
 from .scenario import Input, classify, coordinate, validate_route
 from .sampling import LESSON, sampling_result, verify_lesson
 from .storage import copy_tree, dump, now, scoped, validate_id, version, write_json
@@ -157,7 +159,14 @@ async def simulate(project, request, progress):
     schedule = None
     duration_seconds = request.endTimeSeconds
     plan_path, plan = data.get("planPath"), data["plan"]
-    if saved.get("lesson") == LESSON or project.file("scenarios", ident, "sampling.json").exists():
+    if ident.startswith(PREFIX):
+        files = load_sources(project, ident)
+        duration_seconds, reason = eligibility(files)
+        if not duration_seconds:
+            raise ValueError(reason)
+        if "endTimeSeconds" in request.model_fields_set and request.endTimeSeconds != duration_seconds:
+            raise ValueError("请使用 WSF 源码中保存的时长，变更时请另存新版本")
+    elif saved.get("lesson") == LESSON or project.file("scenarios", ident, "sampling.json").exists():
         schedule, files, plan_path, plan = verify_lesson(project, ident)
         duration_seconds = schedule["durationSeconds"]
         if "endTimeSeconds" in request.model_fields_set and request.endTimeSeconds != duration_seconds:
@@ -182,7 +191,7 @@ async def simulate(project, request, progress):
     folder.mkdir(parents=True)
     for name, text in files.items():
         file = folder / name
-        file.parent.mkdir(exist_ok=True)
+        file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(text.encode())
     entry = str(folder / "scenario.txt")
     command = [str(mission), "-es", entry]

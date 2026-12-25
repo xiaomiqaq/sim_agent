@@ -97,7 +97,7 @@ end_time {request.durationSeconds} sec
 def write_inputs(folder, files):
     for name, text in files.items():
         path = folder / name
-        path.parent.mkdir(exist_ok=True)
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(text.encode("utf8"))
 
 
