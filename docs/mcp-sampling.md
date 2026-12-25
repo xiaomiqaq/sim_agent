@@ -2,9 +2,20 @@
 
 这个示例用一个固定观测站学习仿真时钟、更新间隔和多文件工程。默认向本地 MCP 子进程提交 61 秒、6 次采样，得到 10 秒间隔。预期时刻为 10、20、30、40、50、60 秒，首尾时刻不计入。真实采样结果需要另行批准运行才能得到。
 
+## 在工作台配置 MCP（R18）
+
+在左侧栏点击「配置」，选择「MCP」。当前版本只管理一个供定时采样实验使用的规划服务，设置对同一数据目录内的所有工程生效。仅支持本机单用户工作台，使用内部鉴权或远程后端时不开放管理接口。
+
+1. 选择「本地示例」使用随包的 stdio 规划器，或选择「外部服务」填写 Streamable HTTP 地址、工具名与可选 Bearer 令牌。选择「停用」可暂停调用并保留已保存的连接信息。
+2. 点击「测试连接」使用当前表单执行 MCP 初始化和工具声明检查。测试不会调用规划工具或保存配置。网络连通仍需满足下文中的工具契约。
+3. 点击「保存配置」后从下一次 MCP 请求开始生效。关闭或切换页签会丢弃未保存的修改。外部服务地址变化时不沿用旧令牌。地址不变时令牌留空表示保留，可勾选清除后保存。
+4. 点击「恢复环境配置」并确认，可移除工作台配置并重新采用后端启动时的环境配置。若手动更改了环境文件，需要重启后端。
+
+工作台配置位于数据根目录的 `.deep-agent/mcp.json`，优先于环境变量，对使用同一目录的命令行也生效。Windows 用当前后端账户的 DPAPI 保护新输入的令牌，接口仅返回是否已配置。其他系统请通过环境变量提供令牌。切换运行账户后可能需要重新填写令牌。
+
 ## 不使用模型验证
 
-在仓库根目录用 PowerShell 执行。下面的临时环境变量仅影响当前窗口。先确认本机已安装 AFSIM，并能从 PATH 找到校验器。
+在仓库根目录用 PowerShell 执行。下面的临时环境变量仅影响当前窗口。如果已有工作台配置，请先选择本地示例并保存，或使用独立的临时数据目录。先确认本机已安装 AFSIM，并能从 PATH 找到校验器。
 
 ```powershell
 uv sync --project deep_agent --locked
@@ -20,7 +31,7 @@ $env:AFSIM_SCENARIO_CHECK_EXE = (Get-Command scenario_check.exe -ErrorAction Sto
 
 ## 外部规划服务
 
-在 `deep_agent/.env` 配置并重启服务。示例地址需要替换，密钥只存服务端。远端使用 HTTPS，明文 HTTP 仅允许回环地址。采用 Streamable HTTP，服务端需实现下面的只读工具契约。
+除工作台外，也可以在 `deep_agent/.env` 配置并重启服务。示例地址需要替换，密钥只存服务端。远端使用 HTTPS，明文 HTTP 仅允许回环地址。采用 Streamable HTTP，服务端需实现下面的只读工具契约。
 
 ```dotenv
 AFSIM_MCP_MODE=http
@@ -47,4 +58,6 @@ AFSIM_MCP_TOKEN=
 ```powershell
 .\deep_agent\.venv\Scripts\python.exe -m unittest deep_agent.test_planner_mcp deep_agent.test_sampling
 node --test deep_agent/gateway.test.mjs
+.\deep_agent\.venv\Scripts\python.exe -m unittest deep_agent.test_mcp_config
+node --import tsx --test test/mcp-settings.test.mjs
 ```
