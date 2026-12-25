@@ -19,7 +19,9 @@ uv sync --project deep_agent --locked
 
 ## MCP 规划与场景生成
 
-[定时采样实验](../docs/mcp-sampling.md)提供本地 MCP、外部 Streamable HTTP、命令行生成和语法校验。该实验无需旧版模板。原通用 XML 生成功能需要数据根目录的 `workspace/templates/测试223` 或本地已有的 `resources/测试223`。新提交不含该模板、用户资料和生成的想定。
+[afsim-agent](../docs/afsim-agent.md) 可以在独立草稿中直接编写、修改并保存多文件 WSF 工程。可在对话中输入“请用 afsim-agent 写一个 10 秒计时工程，把时间设置放进 config/time.txt，保存并检查语法，不运行”。保存后可根据返回的版本号继续修改。
+
+[定时采样实验](../docs/mcp-sampling.md)提供本地 MCP、外部 Streamable HTTP、命令行生成和语法校验。新工程和采样实验都无需旧版模板。只读 XML 预览需要数据根目录的 `workspace/templates/测试223` 或本地已有的 `resources/测试223`。新提交不含该模板、用户资料和生成的想定。
 
 ## 本地学习资料
 
