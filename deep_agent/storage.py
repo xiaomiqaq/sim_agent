@@ -124,7 +124,7 @@ class Project:
     def relative(self, path):
         return path.relative_to(self.workspace).as_posix()
 
-    def _scene_view(self, revision):
+    def scene_view(self, revision):
         path = self.file("metadata", validate_id(revision) + ".json")
         try:
             document = json.loads(path.read_text("utf8"))
@@ -146,9 +146,9 @@ class Project:
         if ref := data.get("sceneRef"):
             if ref != data["scenarioId"]:
                 raise ValueError("当前场景与元数据版本不匹配")
-            data["scene"] = self._scene_view(ref)
+            data["scene"] = self.scene_view(ref)
         if (pinned := data.get("planSceneRef")) and pinned != data.get("sceneRef"):
-            data["planScene"] = self._scene_view(pinned)
+            data["planScene"] = self.scene_view(pinned)
         return data
 
     def snapshot(self):
@@ -165,7 +165,7 @@ class Project:
             iterations=[],
         )
 
-    def save(self, data):
+    def save(self, data, *, pin_scene=False):
         if data["projectId"] != self.thread:
             raise ValueError("工程身份不匹配")
         previous = self.read() or {}
@@ -177,13 +177,15 @@ class Project:
             if not path.exists():
                 document = capture(self.thread, revision, data["scene"])
                 write_json(path, document)
-            view = self._scene_view(revision)
+            view = self.scene_view(revision)
             if view != {"platforms": [], "areas": [], **data["scene"]}:
                 raise ValueError("已有场景版本不可改写，请另存新版本")
             record.update(sceneRef=revision, scene=view)
         else:
             record.pop("sceneRef", None)
-        if data.get("planPath") and data["planPath"] != previous.get("planPath"):
+        if pin_scene and data.get("planPath"):
+            record["planSceneRef"] = record.get("sceneRef")
+        elif data.get("planPath") and data["planPath"] != previous.get("planPath"):
             # A restored historical snapshot does not establish a plan/scene association.
             record["planSceneRef"] = (
                 record.get("sceneRef") if data.get("stage") == "plan" and previous else None
