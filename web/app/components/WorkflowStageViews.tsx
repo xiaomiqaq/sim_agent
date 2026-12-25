@@ -23,7 +23,7 @@ type IterationData = {
   createdAt: string
 }
 type RunData = { runId: string; status: string; progress: string; exitCode: number | null; durationMs: number | null; summary: Record<string, unknown> | null; error?: string | null; stdoutPath?: string; stderrPath?: string; planPath?: string; scenarioId?: string; afsimVersion?: string }
-type ProjectData = SceneViews & { title?: string; plan?: Record<string, unknown> | null; scenarioPath?: string | null }
+type ProjectData = SceneViews & { title?: string; plan?: Record<string, unknown> | null; scenarioPath?: string | null; planPath?: string | null }
 
 const stageCopy: Record<WorkflowStage, { index: string; eyebrow: string; title: string; description: string }> = {
   plan: { index: "02", eyebrow: "MISSION PLAN", title: "任务规划", description: "整理任务意图、约束和执行任务，形成可追溯的计划版本。" },
@@ -92,9 +92,9 @@ function PlanPage({ project, settings }: { project: ProjectData | null; settings
 
 function RunPage({ project, runs }: { project: ProjectData | null; runs: RunData[] }) {
   const ready = Boolean(project?.scenarioPath && project.scene)
-  return <StagePage stage="run" status={ready ? "想定就绪" : "等待想定"}>
+  return <StagePage stage="run" status={ready ? "已保存场景" : "等待想定"}>
     {!ready ? <EmptyStage icon="03" title="先生成一份可运行想定" description="运行前需要有已生成的场景和平台配置。回到初始态势页生成想定后，这里会显示输入摘要与运行历史。" prompts={["根据当前任务生成 AFSIM 想定", "检查当前场景能否运行", "说明运行前还缺少哪些配置"]} /> : <>
-      <div className="run-ready-banner"><span className="ready-mark">✓</span><div><b>{project?.scene?.title ?? project?.title ?? "AFSIM 想定"}</b><p>场景文件已生成，可以在对话中请求启动仿真。</p></div><span className="ready-pill">READY</span></div>
+      <div className="run-ready-banner"><span className="ready-mark">✓</span><div><b>{project?.scene?.title ?? project?.title ?? "AFSIM 想定"}</b><p>已保存场景快照。程序配置与输入校验结果以运行记录为准。</p></div><span className="ready-pill">SAVED</span></div>
       <div className="stage-metrics three">
         <Metric label="部署平台" value={String(project?.scene?.platforms?.length ?? 0)} detail="个实体" />
         <Metric label="区域" value={String(project?.scene?.areas?.length ?? 0)} detail="个任务区域" />
@@ -102,31 +102,34 @@ function RunPage({ project, runs }: { project: ProjectData | null; runs: RunData
       </div>
       <div className="stage-card run-input-card"><CardHeading eyebrow="RUN INPUT" title="运行输入" />
         <div className="run-input-row"><span>场景目录</span><code>{project?.scenarioPath}</code></div>
-        <div className="run-approval-note"><span>⏵</span><div><b>运行需要人工确认</b><p>在右侧对话中请求运行。Agent 提交仿真操作后，B4 会显示审批步骤，确认后才会调用本机 AFSIM。</p></div></div>
+        <div className="run-input-row"><span>当前计划</span><code>{project?.planPath || "未记录"}</code></div>
+        {project?.planSceneRef && project.planSceneRef !== project.sceneRef &&
+          <p className={styles.warning}>当前场景与保存计划时的场景版本不同，规划页保留了原始视图。</p>}
+        <div className="run-approval-note"><span>⏵</span><div><b>运行需要人工确认</b><p>提交运行请求后，在对话中核对场景版本。每次审批只适用于本次请求。</p></div></div>
       </div>
-      <RunHistory runs={runs} />
     </>}
+    {(ready || runs.length > 0) && <RunHistory runs={runs} />}
   </StagePage>
 }
 
 function AnalysisPage({ runs, iterations }: { runs: RunData[]; iterations: IterationData[] }) {
   const [selectedId, selectRun] = useState<string | null>(null)
-  const latest = runs.find(run => run.runId === selectedId) ?? runs[0]
-  const selectedRound = iterations.find(item => item.runId === latest?.runId)
+  const selectedRun = runs.find(run => run.runId === selectedId) ?? runs[0]
+  const selectedRound = iterations.find(item => item.runId === selectedRun?.runId)
   const objectives = selectedRound?.objectives ?? []
-  const detail = latest ? readRunSummary(latest.summary) : null
-  const events = latest ? readEvents(latest.summary) : []
+  const detail = selectedRun ? readRunSummary(selectedRun.summary) : null
+  const events = selectedRun ? readEvents(selectedRun.summary) : []
   const byType = detail?.byType ?? {}
   const eventTypes = Object.entries(byType).sort((a, b) => b[1] - a[1]).slice(0, 6)
   const runsById = new Map(runs.map((run) => [run.runId, run]))
-  return <StagePage stage="analyze" status={latest ? roundStatusLabel(latest.status) : "等待运行"}>
-    {!latest && !iterations.length ? <EmptyStage icon="04" title="运行完成后查看结果" description="此页面读取已保存的 AFSIM 运行记录。完成仿真后，Agent 可以继续分析事件并与任务目标对照。" prompts={["运行当前想定", "分析最近一次运行结果", "检查任务目标是否达成"]} /> : <>
+  return <StagePage stage="analyze" status={selectedRun ? roundStatusLabel(selectedRun.status) : "等待运行"}>
+    {!selectedRun && !iterations.length ? <EmptyStage icon="04" title="运行完成后查看结果" description="此页面读取已保存的 AFSIM 运行记录。完成仿真后，Agent 可以继续分析事件并与任务目标对照。" prompts={["运行当前想定", "分析最近一次运行结果", "检查任务目标是否达成"]} /> : <>
       <section className="round-results-section">
         <div className="round-results-heading"><div><span className="eyebrow">ROUND-BY-ROUND REVIEW</span><h3>逐轮策略与结果</h3></div><span>{iterations.length} 轮</span></div>
-        {iterations.length ? <div className="round-results-list">{iterations.map((iteration) => <RoundResultCard key={iteration.runId} iteration={iteration} run={runsById.get(iteration.runId)} selected={iteration.runId === latest?.runId} onSelect={() => selectRun(iteration.runId)} />)}</div> : <div className="stage-empty-inline">目前还没有轮次规划记录。新运行会保存当轮计划、运行结果和失败原因。</div>}
+        {iterations.length ? <div className="round-results-list">{iterations.map((iteration) => <RoundResultCard key={iteration.runId} iteration={iteration} run={runsById.get(iteration.runId)} selected={iteration.runId === selectedRun?.runId} onSelect={() => selectRun(iteration.runId)} />)}</div> : <div className="stage-empty-inline">目前还没有轮次规划记录。新运行会保存当轮计划、运行结果和失败原因。</div>}
       </section>
-      {latest && <>
-      <div className="analysis-run-banner"><div><span className="eyebrow">{selectedRound ? `第 ${selectedRound.round} 轮 · 运行详情` : "运行详情"}</span><b>{latest.progress || latest.status}</b><small>{latest.runId}</small></div><StatusBadge status={latest.status} /></div>
+      {selectedRun && <>
+      <div className="analysis-run-banner"><div><span className="eyebrow">{selectedRound ? `第 ${selectedRound.round} 轮 · 运行详情` : "运行详情"}</span><b>{selectedRun.progress || selectedRun.status}</b><small>{selectedRun.runId}</small></div><StatusBadge status={selectedRun.status} /></div>
       <div className="stage-metrics four">
         <Metric label="仿真时长" value={formatDuration(detail?.simulationDuration ?? 0)} detail="模拟时间" />
         <Metric label="记录事件" value={String(detail?.totalEvents ?? 0)} detail="条事件" />
@@ -230,7 +233,23 @@ function CardHeading({ eyebrow, title, trailing }: { eyebrow: string; title: str
 
 function RunHistory({ runs }: { runs: RunData[] }) {
   return <div className="stage-card run-history"><CardHeading eyebrow="RUN HISTORY" title="运行历史" trailing={`${runs.length} 次`} />
-    {runs.length ? <div className="run-history-list">{runs.map((run, index) => <div className="run-history-item" key={run.runId}><span className="run-history-index">{String(runs.length - index).padStart(2, "0")}</span><div><b>{run.progress || `仿真运行 ${runs.length - index}`}</b><small>{run.runId}</small></div><span className="run-duration">{formatDuration((run.durationMs ?? 0) / 1000)}</span><StatusBadge status={run.status} /></div>)}</div> : <div className="stage-empty-inline">还没有运行记录。</div>}
+    {runs.length ? <div className="run-history-list">{runs.map((run, index) => <details key={run.runId} className={styles.history}>
+      <summary className="run-history-item">
+        <span className="run-history-index">{String(runs.length - index).padStart(2, "0")}</span>
+        <div><b>{run.progress || roundStatusLabel(run.status)}</b><small>{run.runId}</small></div>
+        <span className="run-duration">{run.durationMs == null ? "时长未知" : formatDuration(run.durationMs / 1000)}</span>
+        <StatusBadge status={executionStatus(run)} />
+      </summary>
+      <dl>
+        <dt>场景版本</dt><dd>{run.scenarioId || "未记录"}</dd>
+        <dt>当轮计划</dt><dd>{run.planPath || "未记录"}</dd>
+        <dt>程序版本</dt><dd>{run.afsimVersion || "未记录"}</dd>
+        <dt>退出码</dt><dd>{run.exitCode ?? "未记录"}</dd>
+        {run.error && <><dt>异常信息</dt><dd>{run.error}</dd></>}
+        <dt>输出日志</dt><dd>{run.stdoutPath || "未记录"}</dd>
+        <dt>错误日志</dt><dd>{run.stderrPath || "未记录"}</dd>
+      </dl>
+    </details>)}</div> : <div className="stage-empty-inline">还没有运行记录。</div>}
   </div>
 }
 

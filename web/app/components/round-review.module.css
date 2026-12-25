@@ -55,3 +55,22 @@
   .advice { flex-wrap: wrap; }
   .card header { flex-wrap: wrap; }
 }
+
+.warning { color: #efbc83; font-size: 12px; line-height: 1.65; }
+.history { min-width: 0; }
+.history summary { cursor: pointer; list-style: none; }
+.history summary::after { content: "＋"; color: #86b8d2; }
+.history[open] summary::after { content: "−"; }
+.history dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 7px 16px;
+  background: #0e171f;
+  color: #c3d3db;
+  font-size: 12px;
+  margin: 0 0 12px;
+  padding: 12px;
+  border-radius: 6px;
+}
+.history dt { color: #8fa6b4; }
+.history dd { min-width: 0; overflow-wrap: anywhere; margin: 0; }
