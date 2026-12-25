@@ -9,7 +9,7 @@ from uuid import uuid4
 from langchain_core.tools import StructuredTool
 from langgraph.config import get_stream_writer
 
-from .scenario import Generate, Input, Preview, render
+from .scenario import Input, Preview, render
 from .simulation import Run, simulate
 from .sampling import LessonRequest, create_lesson
 from .storage import RESOURCES, dump, now, scoped, version, write_json
@@ -176,12 +176,7 @@ TOOLS = {
     "previewScenario": (
         Preview,
         "Validate a scenario in memory only.",
-        lambda p, r: render(p, r, False),
-    ),
-    "generateScenario": (
-        Generate,
-        "Save a validated new scenario version.",
-        lambda p, r: render(p, r, True),
+        render,
     ),
     "savePlan": (Plan, "Save a structured mission plan as a new version.", save_plan),
     "runScenario": (Run, "Run an exact generated scenario after approval.", simulate),

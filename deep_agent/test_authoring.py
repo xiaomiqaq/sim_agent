@@ -1,8 +1,11 @@
+import asyncio
+import json
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from .afsim_agent import draft_tools
 from .authoring import Draft, load_sources
 from .simulation import Run, simulate
 from .storage import Project, Settings
@@ -61,6 +64,30 @@ class AuthoringTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 await self.draft.publish(VIEW)
         self.assertIsNone(self.project.read())
+
+    async def test_delegated_tools_serialize_publish_and_edits(self):
+        tools = {t.name: t for t in draft_tools(self.draft, None)}
+        self.draft.write("unused.txt", "unused")
+        self.draft.remove("unused.txt")
+        self.assertFalse((self.root / "unused.txt").exists())
+        self.draft.write("scenario.txt", "end_time 5 sec")
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def checking(*args):
+            started.set()
+            await release.wait()
+            return {"status": "passed"}
+
+        with patch("deep_agent.authoring.check_inputs", checking):
+            save = asyncio.create_task(tools["finish_project"].ainvoke(VIEW))
+            await asyncio.wait_for(started.wait(), 5)
+            delete = asyncio.create_task(tools["remove_file"].ainvoke({"path": "scenario.txt"}))
+            await asyncio.sleep(0)
+            release.set()
+            saved, removed = await asyncio.gather(save, delete)
+        self.assertTrue(json.loads(saved)["ok"])
+        self.assertFalse(json.loads(removed)["ok"])
+        self.assertEqual(self.draft.read("scenario.txt"), "end_time 5 sec")
 
     async def test_failed_check_can_be_fixed(self):
         self.draft.write("scenario.txt", "end_time 3 sec")

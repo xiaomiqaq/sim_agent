@@ -11,6 +11,7 @@ from langchain.agents.middleware import TodoListMiddleware, wrap_model_call
 from langchain_core.messages import SystemMessage
 from langchain_openai import ChatOpenAI
 
+from .afsim_agent import author_agent
 from .storage import HERE, RESOURCES
 from .study_agent import GUIDANCE, reference_agent
 from .tools import bind_tools
@@ -57,9 +58,10 @@ are authoritative. Say whether the transport was demo or HTTP. Distinguish previ
 syntax checking and execution. A missing checker is not a pass. Never request execution
 when the user asks for generation or syntax checking only.
 """
-    subagents = []
-    if get("AFSIM_REFERENCE_SEARCH", "1") == "1":
-        plain = model.model_copy(update={"model_kwargs": {}}) if response_format else model
+    plain = model.model_copy(update={"model_kwargs": {}}) if response_format else model
+    references = get("AFSIM_REFERENCE_SEARCH", "1") == "1"
+    subagents = [author_agent(plain, project, HERE if references else None)]
+    if references:
         subagents.append(reference_agent(plain, HERE))
         prompt += GUIDANCE
     return create_deep_agent(

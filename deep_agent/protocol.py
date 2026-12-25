@@ -82,7 +82,6 @@ LABELS = {
     "createSamplingLesson": "MCP 规划与采样实验",
     "task": "委派子任务",
     "previewScenario": "预览场景",
-    "generateScenario": "生成场景",
     "savePlan": "保存计划",
     "runScenario": "运行 AFSIM",
     "analyzeRun": "分析结果",
@@ -140,6 +139,17 @@ def result_events(message, start, denied=False):
             ),
             "",
         )
+        if (
+            name == "task"
+            and value.get("persisted")
+            and str(value.get("scenarioId", "")).startswith("wsf-")
+        ):
+            check = value.get("check") or {}
+            label = {
+                "passed": "AFSIM 工程已保存 · 语法校验通过",
+                "source_only": "AFSIM 工程已保存 · 仅保存源码",
+            }.get(check.get("status"), "AFSIM 工程已保存 · 未校验语法")
+            detail = check.get("reason") or detail
         if detail:
             label += " · " + str(detail)
     if denied:

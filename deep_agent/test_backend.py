@@ -9,13 +9,12 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from xml.etree import ElementTree as ET
 
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from .api import create_app
-from .scenario import Generate, render
+from .scenario import Preview, render
 from .simulation import Run, execute, parse_events, render_wsf
 from .storage import Project, Settings, dump
 from .tools import Entry, Plan, Search, knowledge, save_plan
@@ -71,7 +70,7 @@ with TestClient(create_app()) as client:
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
 
     def test_preview_and_xml(self):
-        scene = Generate(
+        scene = Preview(
             title="测试",
             deployment=[
                 dict(name="标记<&", side="white", route=[dict(lat=1, lon=2), dict(lat=2, lon=3)]),
@@ -83,20 +82,15 @@ with TestClient(create_app()) as client:
                 dict(name="B", kind="测试", position="6,7"),
             ],
         )
-        preview = render(self.project, scene, False)
+        preview = render(self.project, scene)
         self.assertFalse(self.project.path.exists())
-        saved = render(self.project, scene, True)
-        self.assertEqual(saved["scene"], preview["scene"])
-        platforms = saved["scene"]["platforms"]
+        self.assertFalse(preview["persisted"])
+        self.assertTrue(preview["checks"]["xmlParsed"])
+        self.assertIn("models.xml", preview["files"])
+        platforms = preview["scene"]["platforms"]
         self.assertEqual(platforms[-1]["track"][-1]["lat"], 6)
         self.assertEqual(platforms[1]["track"], [])
-        output = self.project.workspace / saved["scenarioPath"]
-        models = ET.parse(output / "models.xml").findall(".//动目标")
-        self.assertEqual(models[0].findtext("名称"), "标记<&")
-        for p in models:
-            ET.parse(output / p.findtext("轨迹文件地址"))
         self.assertEqual(len(render_wsf(platforms, 100)), 4)
-        self.assertTrue((output / "aiopara.json").exists())
 
     def test_unsafe_paths_and_invalid_routes(self):
         with self.assertRaises(ValidationError):
@@ -108,7 +102,7 @@ with TestClient(create_app()) as client:
         with self.assertRaisesRegex(ValueError, "重合"):
             render(
                 self.project,
-                Generate(
+                Preview(
                     title="x",
                     areas=[],
                     deployment=[
@@ -119,7 +113,6 @@ with TestClient(create_app()) as client:
                         )
                     ],
                 ),
-                True,
             )
         self.assertFalse(self.project.path.exists())
 

@@ -172,6 +172,14 @@ class Draft:
             raise ValueError("需要唯一匹配的原文")
         return self.write(name, content.replace(old, new, 1))
 
+    def remove(self, name):
+        if self.receipt:
+            raise ValueError("已保存的版本不可修改")
+        self.read(name)
+        scoped(self.root, *relative(name)).unlink()
+        del self.files[name]
+        return {"ok": True, "removed": name}
+
     def clone(self, ident):
         if self.files:
             raise ValueError("请在空草稿中载入版本")

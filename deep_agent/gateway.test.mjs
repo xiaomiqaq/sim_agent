@@ -142,7 +142,7 @@ test("Deep Agents runs the Python AG-UI and checkpoint path in an isolated app",
   assert.ok(requests[0].messages.some(m => m.role === "assistant" && m.content === "旧版回复"))
   assert.match(requests[0].messages[0].content, /AFSIM Planner/)
   assert.deepEqual(requests[0].tools.map(t=>t.function.name).sort(),
-    ["addBlueForce","analyzeRun","createSamplingLesson","generateScenario","previewScenario","readSkill","runScenario","savePlan","searchBlueForce","task","write_todos"])
+    ["addBlueForce","analyzeRun","createSamplingLesson","previewScenario","readSkill","runScenario","savePlan","searchBlueForce","task","write_todos"])
   assert.ok(preview.some(e => e.type === "TEXT_MESSAGE_CONTENT" && e.delta.includes("预览完成")))
   assert.equal((await state()).project, null)
   assert.equal(requests.length, 3)
@@ -174,10 +174,35 @@ test("Deep Agents runs the Python AG-UI and checkpoint path in an isolated app",
   responses.push({ name: "readSkill", args: { name: "afsim-skill" } }, "已读取")
   await run("查看技能")
   assert.match(requests.at(-1).messages.at(-1).content, /AFSIM Skill/)
-  scene.deployment.push({ name: "标记", side: "white", stationary: true, position: "0, 0" })
-  responses.push({ name: "generateScenario", args: scene }, "已保存")
-  await run("保存")
+  const authorStart = requests.length
+  const entry = "# authored-fixture\ninclude_once config/time.txt\n"
+  responses.push(
+    {name:"task", args:{subagent_type:"afsim-agent",description:"保存一个计时工程"}},
+    {name:"lookup_reference",args:{question:"Clock"}},
+    {name:"searchReference",args:{query:"Clock",source:"docs"}},
+    "写入参考 clock.rst.txt:1",
+    {name:"write_file", args:{path:"scenario.txt",content:entry}},
+    {name:"write_file", args:{path:"config/time.txt",content:"end_time 9 sec\n"}},
+    {name:"edit_file", args:{path:"config/time.txt",old:"9 sec",new:"10 sec"}},
+    {name:"finish_project", args:{title:scene.title,platforms:[],areas:[]}},
+    "已保存",
+  )
+  const authored = await run("保存")
+  const writer = requests[authorStart+1]
+  assert.deepEqual(writer.tools.map(t=>t.function.name).sort(),
+    ["edit_file","finish_project","list_files","load_version","lookup_reference","read_file","remove_file","write_file"])
+  assert.doesNotMatch(JSON.stringify(writer.messages), /旧版测试消息/)
+  assert.deepEqual(requests[authorStart+2].tools.map(t=>t.function.name),["searchReference"])
+  assert.doesNotMatch(JSON.stringify(requests[authorStart+2].messages), /保存一个计时工程|旧版测试消息/)
+  assert.match(requests[authorStart+4].messages.at(-1).content,/写入参考/)
+  assert.doesNotMatch(JSON.stringify(authored), /写入参考|fixture_only_excerpt/)
+  assert.ok(authored.some(e=>e.name==="b4.step" && e.value.label.includes("AFSIM 工程已保存")))
+  const receipt = JSON.parse(authored.find(e=>e.type==="TOOL_CALL_RESULT").content)
+  assert.equal(receipt.ok,true)
+  assert.equal(receipt.endTimeSeconds,10)
+  assert.equal(await readFile(path.join(tmp,"workspace",receipt.scenarioPath,"scenario.txt"),"utf8"),entry)
   const { project } = await state()
+  assert.equal(project.scenarioId,receipt.scenarioId)
   assert.equal(project.title, scene.title)
   assert.ok(project.scenarioId)
   assert.ok((await get("/events")).events.some(e => e.type === "TOOL_CALL_START"))
@@ -205,7 +230,7 @@ test("Deep Agents runs the Python AG-UI and checkpoint path in an isolated app",
   assert.equal((await state()).project.runs.length, 0)
   if (process.platform === "win32") {
     const second = await propose()
-    await run(null, [{ interruptId: second, status: "resolved", payload: "once" }])
+    const executed = await run(null, [{ interruptId: second, status: "resolved", payload: "once" }])
     const duplicate = await fetch(app.url+"/agui/%2Fafsim%23agent", {
       method:"POST", headers:{"content-type":"application/json"},
       body:JSON.stringify({threadId, runId:randomUUID(), messages:[],
@@ -213,8 +238,11 @@ test("Deep Agents runs the Python AG-UI and checkpoint path in an isolated app",
     })
     assert.equal(duplicate.status,409)
     const [record] = (await state()).project.runs
+    assert.ok(record, JSON.stringify(executed.filter(e => e.type === "TOOL_CALL_RESULT")))
     assert.equal(record.status, "succeeded")
     assert.equal(record.afsimVersion, "1.2.3")
+    assert.equal(await readFile(path.join(tmp,"workspace",record.projectEntryPath),"utf8"),entry)
+    assert.equal(await readFile(path.join(tmp,"workspace",path.dirname(record.projectEntryPath),"config/time.txt"),"utf8"),"end_time 10 sec\n")
     responses.push({ name: "analyzeRun", args: { runId: record.runId } }, "已分析")
     await run("分析")
     const [iteration] = (await state()).project.iterations

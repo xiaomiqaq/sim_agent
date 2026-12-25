@@ -9,7 +9,7 @@ from xml.etree import ElementTree as ET
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .storage import RESOURCES, copy_tree, scoped, version, write_json
+from .storage import RESOURCES, scoped
 
 
 class Input(BaseModel):
@@ -53,10 +53,6 @@ class Scene(Input):
 
 class Preview(Scene):
     purpose: str = ""
-
-
-class Generate(Scene):
-    task: str = ""
 
 
 def position(raw):
@@ -239,7 +235,7 @@ def rounded(p):
     return {**p, "lat": round(p["lat"], 5), "lon": round(p["lon"], 5)}
 
 
-def render(project, request, persist):
+def render(project, request):
     template = scoped(project.workspace, "templates", "测试223")
     if not template.is_dir():
         template = RESOURCES / "测试223"
@@ -349,24 +345,4 @@ def render(project, request, persist):
         tracks=len(tracks),
         checks=dict(xmlParsed=True, referencesValid=True, templateFilesPreserved=True),
     )
-    if not persist:
-        return dict(**result, persisted=False, files=["models.xml", "afsim-scene.json", *tracks])
-    snapshot = project.snapshot()
-    ident = version()
-    output = project.file("scenarios", ident)
-    copy_tree(template, output)
-    for name, content in files.items():
-        (output / name).write_bytes(content)
-    write_json(output / "afsim-scene.json", scene)
-    path = project.relative(output)
-    project.save(
-        {
-            **snapshot,
-            "title": request.title,
-            "stage": "generate",
-            "scene": scene,
-            "scenarioId": ident,
-            "scenarioPath": path,
-        }
-    )
-    return dict(**result, scenarioId=ident, scenarioPath=path, output=path, **project.export(output))
+    return dict(**result, persisted=False, files=["models.xml", "afsim-scene.json", *tracks])

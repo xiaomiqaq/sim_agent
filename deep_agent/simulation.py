@@ -23,7 +23,7 @@ from .storage import copy_tree, dump, now, scoped, validate_id, version, write_j
 
 class Run(Input):
     scenarioId: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,100}$")
-    endTimeSeconds: int = Field(7200, ge=1, le=86400)
+    endTimeSeconds: int | None = Field(None, ge=1, le=86400, description="Omit to use the saved WSF duration.")
     strategy: str = ""
 
 
@@ -157,19 +157,19 @@ async def simulate(project, request, progress):
     scene = project.file("scenarios", ident, "afsim-scene.json")
     saved = json.loads(scene.read_text("utf8"))
     schedule = None
-    duration_seconds = request.endTimeSeconds
+    duration_seconds = request.endTimeSeconds or 7200
     plan_path, plan = data.get("planPath"), data["plan"]
     if ident.startswith(PREFIX):
         files = load_sources(project, ident)
         duration_seconds, reason = eligibility(files)
         if not duration_seconds:
             raise ValueError(reason)
-        if "endTimeSeconds" in request.model_fields_set and request.endTimeSeconds != duration_seconds:
+        if request.endTimeSeconds is not None and request.endTimeSeconds != duration_seconds:
             raise ValueError("请使用 WSF 源码中保存的时长，变更时请另存新版本")
     elif saved.get("lesson") == LESSON or project.file("scenarios", ident, "sampling.json").exists():
         schedule, files, plan_path, plan = verify_lesson(project, ident)
         duration_seconds = schedule["durationSeconds"]
-        if "endTimeSeconds" in request.model_fields_set and request.endTimeSeconds != duration_seconds:
+        if request.endTimeSeconds is not None and request.endTimeSeconds != duration_seconds:
             raise ValueError("请使用本次实验保存的仿真时长")
     else:
         files = render_wsf(saved["platforms"], duration_seconds)
