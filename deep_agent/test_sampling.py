@@ -45,6 +45,11 @@ class SamplingTests(unittest.IsolatedAsyncioTestCase):
             verify_lesson(self.project, saved["scenarioId"])
 
     async def test_failed_check_does_not_save(self):
+        wrong = self.project.settings.root / "mission.exe"
+        wrong.touch()
+        self.project.settings.env["AFSIM_SCENARIO_CHECK_EXE"] = str(wrong)
+        with self.assertRaisesRegex(ValueError, "scenario_check.exe"):
+            await create_lesson(self.project, LessonRequest(save=True))
         with patch("deep_agent.sampling.check_inputs", return_value={"status": "failed", "exitCode": 1}):
             result = await create_lesson(self.project, LessonRequest(save=True))
         self.assertFalse(result["ok"])

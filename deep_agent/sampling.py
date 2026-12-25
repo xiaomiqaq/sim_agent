@@ -105,8 +105,8 @@ async def check_inputs(exe, folder):
     if not exe:
         return {"status": "not_configured"}
     path = Path(exe)
-    if not path.is_absolute() or not path.is_file() or path.suffix.lower() != ".exe":
-        raise ValueError("请检查 AFSIM_SCENARIO_CHECK_EXE")
+    if not path.is_absolute() or path.name.lower() != "scenario_check.exe" or not path.is_file():
+        raise ValueError("AFSIM_SCENARIO_CHECK_EXE 必须指向 scenario_check.exe")
     process = await asyncio.create_subprocess_exec(
         str(path),
         str(folder / "scenario.txt"),
