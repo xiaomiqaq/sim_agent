@@ -51,6 +51,12 @@ def build_agent(project, saver, response_format=None):
         model_kwargs={"response_format": response_format} if response_format else {},
     )
     prompt = (RESOURCES / "prompt.md").read_text("utf8")
+    prompt += """
+For a fixed-station sampling lesson, use createSamplingLesson. Its MCP plan and WSF files
+are authoritative. Say whether the transport was demo or HTTP. Distinguish preview, saving,
+syntax checking and execution. A missing checker is not a pass. Never request execution
+when the user asks for generation or syntax checking only.
+"""
     subagents = []
     if get("AFSIM_REFERENCE_SEARCH", "1") == "1":
         plain = model.model_copy(update={"model_kwargs": {}}) if response_format else model
