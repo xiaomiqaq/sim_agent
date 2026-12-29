@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from .references import MAX_BYTES, MAX_HITS, search
+from .references import MAX_BYTES, MAX_HITS, list_entries, read_excerpt, search
 
 
 class ReferenceTests(unittest.TestCase):
@@ -53,3 +53,21 @@ class ReferenceTests(unittest.TestCase):
         except PermissionError:
             self.skipTest("File system disallows creating hard links")
         self.assertFalse(search(self.root, "docs", "private")["hits"])
+
+    def test_list_and_read_excerpt(self):
+        demo = self.root / "afsim_demos" / "air_to_air"
+        demo.mkdir(parents=True)
+        (demo / "scenario.txt").write_text("line1\nline2\nline3\nline4\n", encoding="utf8")
+        listing = list_entries(self.root, "demos", "", "air")
+        self.assertTrue(listing["available"])
+        self.assertEqual(listing["entries"][0]["path"], "afsim_demos/air_to_air")
+        sub = list_entries(self.root, "demos", "air_to_air")
+        self.assertEqual(sub["entries"][0]["path"], "afsim_demos/air_to_air/scenario.txt")
+        excerpt = read_excerpt(self.root, "demos", "afsim_demos/air_to_air/scenario.txt", 2, 2)
+        self.assertEqual(excerpt["totalLines"], 4)
+        self.assertEqual(excerpt["startLine"], 2)
+        self.assertEqual(excerpt["endLine"], 3)
+        self.assertIn("2: line2", excerpt["content"])
+        self.assertIn("3: line3", excerpt["content"])
+        with self.assertRaises(ValueError):
+            read_excerpt(self.root, "demos", "../escape.txt")

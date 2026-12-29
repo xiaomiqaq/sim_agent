@@ -13,6 +13,9 @@ node_modules/
 var/
 dist/
 build/
+.run/
+release-current/
+deploy/afsim.zip
 
 # Local runtime data and build caches
 *.log
@@ -23,6 +26,7 @@ build/
 *.db
 *.db-*
 server/workspace/private/
+server/.deep-agent/
 /test_output/
 /web/public/world-z6.pmtiles
 

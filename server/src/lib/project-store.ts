@@ -9,6 +9,7 @@ export interface ProjectSnapshot {
   scene: Record<string, unknown> | null
   plan: Record<string, unknown> | null
   scenarioPath: string | null
+  scenarioId: string | null
   planPath: string | null
   runs: Array<Record<string, unknown>>
   iterations: Array<Record<string, unknown>>
@@ -35,6 +36,7 @@ export function emptyProject(id: string): ProjectSnapshot {
     scene: null,
     plan: null,
     scenarioPath: null,
+    scenarioId: null,
     planPath: null,
     runs: [],
     iterations: [],
@@ -50,7 +52,10 @@ export async function readProject(ctx: B4ToolContext): Promise<ProjectSnapshot> 
   if (!parsed || typeof parsed !== "object" || (parsed as { projectId?: unknown }).projectId !== id) {
     throw new Error("Stored project data is invalid")
   }
-  return parsed as ProjectSnapshot
+  const stored = parsed as ProjectSnapshot
+  if (stored.scenarioId !== undefined) return stored
+  const candidate = typeof stored.scenarioPath === "string" ? stored.scenarioPath.split("/").at(-1) : undefined
+  return { ...stored, scenarioId: candidate && /^[A-Za-z0-9_-]{1,100}$/.test(candidate) ? candidate : null }
 }
 
 export async function writeProject(ctx: B4ToolContext, project: ProjectSnapshot) {
@@ -63,4 +68,11 @@ export async function writeProject(ctx: B4ToolContext, project: ProjectSnapshot)
 
 export function projectFile(ctx: B4ToolContext, relative: string): string {
   return `${base(ctx, projectId(ctx))}/${relative}`
+}
+
+export function scenarioFile(ctx: B4ToolContext, scenarioId: string): string {
+  if (!/^[A-Za-z0-9_-]{1,100}$/.test(scenarioId)) {
+    throw new Error("scenarioId must identify a saved scenario version")
+  }
+  return projectFile(ctx, `scenarios/${scenarioId}`)
 }

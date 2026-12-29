@@ -19,8 +19,8 @@ trap 'case "$stage" in /tmp/b4run-offline.*) rm -rf -- "$stage";; esac' EXIT
 app="$stage/b4run"
 mkdir -p "$app/server/workspace" "$app/web" "$app/runtime" "$app/deploy"
 cp "$repo"/{package.json,package-lock.json,README.md,AGENTS.md} "$app/"
-cp -R "$repo"/{docs,ai_docs,test} "$app/"
-cp "$repo/deploy"/{部署说明.md,start-offline.sh,stop-offline.sh,healthcheck.sh} "$app/deploy/"
+cp -R "$repo"/{docs,test} "$app/"
+cp "$repo/deploy"/{部署说明.md,package-offline.sh,deploy-wsl.sh,start-offline.sh,stop-offline.sh,healthcheck.sh} "$app/deploy/"
 cp "$repo/server"/{.env.example,b4.config.ts,package.json,tsconfig.json} "$app/server/"
 cp -R "$repo/server"/{scripts,src} "$app/server/"
 cp -R "$repo/server/workspace/templates" "$app/server/workspace/"
@@ -43,7 +43,10 @@ unset B4_SERVER_URL B4_INTERNAL_TOKEN OPENAI_API_KEY OPENAI_BASE_URL B4_MODEL NO
 cd "$app"
 node --version
 npm --version
-npm ci --include=optional --no-audit --no-fund --fetch-retries=1
+# Keep the B4 backend's LangChain dependency tree isolated from the web
+# workspace. CopilotKit currently resolves a newer LangChain line; B4.run
+# 0.15.8 is tested with the exact versions pinned in the root package.json.
+npm ci --include=optional --install-strategy=nested --no-audit --no-fund --fetch-retries=1
 npm run check
 node --import tsx --test test/*.test.mjs
 npm run build --workspace server

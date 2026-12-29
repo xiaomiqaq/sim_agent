@@ -35,6 +35,33 @@ class Platform(Input):
     route: list[Waypoint] | None = None
     targetArea: str = ""
     stationary: bool = False
+    speedMps: float | None = Field(None, ge=0, le=5000)
+    role: str = ""
+    behavior: str = ""
+    engagement: dict | None = None
+    sensorConfigs: list[dict] = Field(default_factory=list)
+    weaponConfigs: list[dict] = Field(default_factory=list)
+    metadata: dict = Field(default_factory=dict)
+
+
+class PlatformUpdate(Input):
+    name: str = Field(min_length=1, max_length=200)
+    side: str | None = None
+    type: str | None = None
+    archetype: Literal["air", "ship", "ground", "awacs"] | None = None
+    sensors: str | None = None
+    weapons: str | None = None
+    position: str | None = None
+    route: list[Waypoint] | None = None
+    targetArea: str | None = None
+    stationary: bool | None = None
+    speedMps: float | None = Field(None, ge=0, le=5000)
+    role: str | None = None
+    behavior: str | None = None
+    engagement: dict | None = None
+    sensorConfigs: list[dict] | None = None
+    weaponConfigs: list[dict] | None = None
+    metadata: dict | None = None
 
 
 class Area(Input):
@@ -53,6 +80,290 @@ class Scene(Input):
 
 class Preview(Scene):
     purpose: str = ""
+    missionGoal: str = Field(default="", max_length=2000)
+    successCriteria: list[str] = Field(default_factory=list, max_length=20)
+
+
+class ScenePatch(Input):
+    title: str | None = Field(None, min_length=1, max_length=200)
+    purpose: str | None = Field(None, max_length=2000)
+    missionGoal: str | None = Field(None, max_length=2000)
+    successCriteria: list[str] | None = Field(None, max_length=20)
+    upsertPlatforms: list[PlatformUpdate] = Field(default_factory=list)
+    removePlatforms: list[str] = Field(default_factory=list)
+    upsertAreas: list[Area] = Field(default_factory=list)
+    removeAreas: list[str] = Field(default_factory=list)
+    changeSummary: str = Field(default="", max_length=1000)
+    source: Literal["initial", "plan", "revision", "manual"] = "revision"
+
+
+def _normalize_side(raw: str) -> str:
+    return (
+        "blue"
+        if "蓝" in raw or raw.lower() == "blue"
+        else ("white" if "中立" in raw or raw.lower() == "white" else "red")
+    )
+
+
+def _attach_platform_extras(entry: dict, source) -> dict:
+    if getattr(source, "role", None):
+        entry["role"] = source.role
+    if getattr(source, "behavior", None):
+        entry["behavior"] = source.behavior
+    if getattr(source, "engagement", None) is not None:
+        entry["engagement"] = deepcopy(source.engagement)
+    if getattr(source, "sensorConfigs", None):
+        entry["sensorConfigs"] = deepcopy(source.sensorConfigs)
+    if getattr(source, "weaponConfigs", None):
+        entry["weaponConfigs"] = deepcopy(source.weaponConfigs)
+    if getattr(source, "metadata", None):
+        entry["metadata"] = deepcopy(source.metadata)
+    return entry
+
+
+def normalize_scene(request):
+    """Build the authoritative map projection without requiring an XML template."""
+    scene = dict(title=request.title, platforms=[], areas=[])
+    if getattr(request, "purpose", "").strip():
+        scene["purpose"] = request.purpose.strip()
+    if getattr(request, "missionGoal", "").strip():
+        scene["missionGoal"] = request.missionGoal.strip()
+    if getattr(request, "successCriteria", None):
+        scene["successCriteria"] = [c.strip() for c in request.successCriteria if c.strip()]
+    warnings = []
+    for i, p in enumerate(request.deployment):
+        kind = p.archetype or classify(p.name + " " + p.type)
+        side = _normalize_side(p.side)
+        points = route(p, i, kind, request.areas, warnings)
+        start = points[0]
+        speed = (
+            p.speedMps
+            if p.speedMps is not None
+            else (0 if p.stationary or kind == "ground" else 15 if kind == "ship" else 60)
+        )
+        entry = rounded(
+            dict(
+                name=p.name,
+                side=side,
+                type=p.type,
+                archetype=kind,
+                lat=start["lat"],
+                lon=start["lon"],
+                alt_m=start["alt_m"],
+                speed=speed,
+                stationary=p.stationary,
+                weapons=p.weapons,
+                sensors=p.sensors,
+                track=[] if p.stationary else list(map(rounded, points)),
+            )
+        )
+        scene["platforms"].append(_attach_platform_extras(entry, p))
+    for a in request.areas:
+        center = position(a.position)
+        if center is None:
+            warnings.append(f"区域「{a.name}」缺少可解析的中心点")
+            continue
+        points = ring(a, center, warnings)
+        scene["areas"].append(
+            dict(
+                name=a.name,
+                kind=a.kind,
+                shape=a.shape,
+                size=a.size,
+                center=dict(lat=center.lat, lon=center.lon),
+                polygon=list(map(rounded, points)),
+            )
+        )
+    return scene, warnings
+
+
+def apply_scene_patch(current_scene: dict, patch: ScenePatch, parent_ref: str | None = None):
+    """Derive a new authoritative scene revision by applying incremental element updates."""
+    scene = deepcopy(current_scene)
+    warnings = []
+    if patch.title is not None:
+        scene["title"] = patch.title
+    if patch.purpose is not None:
+        scene["purpose"] = patch.purpose.strip()
+    if patch.missionGoal is not None:
+        scene["missionGoal"] = patch.missionGoal.strip()
+    if patch.successCriteria is not None:
+        scene["successCriteria"] = [c.strip() for c in patch.successCriteria if c.strip()]
+
+    # Update areas first so platform targetArea references can resolve against updated areas.
+    remove_areas = set(patch.removeAreas)
+    areas = [a for a in scene.get("areas", []) if a.get("name") not in remove_areas]
+    area_index = {a["name"]: idx for idx, a in enumerate(areas) if "name" in a}
+    for area_req in patch.upsertAreas:
+        center = position(area_req.position)
+        if center is None:
+            warnings.append(f"区域「{area_req.name}」缺少可解析的中心点")
+            continue
+        points = ring(area_req, center, warnings)
+        record = dict(
+            name=area_req.name,
+            kind=area_req.kind,
+            shape=area_req.shape,
+            size=area_req.size,
+            center=dict(lat=center.lat, lon=center.lon),
+            polygon=list(map(rounded, points)),
+        )
+        if area_req.name in area_index:
+            areas[area_index[area_req.name]] = record
+        else:
+            area_index[area_req.name] = len(areas)
+            areas.append(record)
+    scene["areas"] = areas
+
+    area_models = [
+        Area(
+            name=a["name"],
+            kind=a.get("kind", "区域"),
+            position=f"{a['center']['lat']},{a['center']['lon']}",
+            shape=a.get("shape", "圆形"),
+            size=a.get("size", ""),
+        )
+        for a in areas
+        if isinstance(a.get("center"), dict) and "lat" in a["center"] and "lon" in a["center"]
+    ]
+
+    remove_platforms = set(patch.removePlatforms)
+    platforms = [p for p in scene.get("platforms", []) if p.get("name") not in remove_platforms]
+    platform_index = {p["name"]: idx for idx, p in enumerate(platforms) if "name" in p}
+    for idx_offset, upd in enumerate(patch.upsertPlatforms):
+        existing = platforms[platform_index[upd.name]] if upd.name in platform_index else None
+        if existing is not None:
+            merged = deepcopy(existing)
+            if upd.side is not None:
+                merged["side"] = _normalize_side(upd.side)
+            if upd.type is not None:
+                merged["type"] = upd.type
+            if upd.archetype is not None:
+                merged["archetype"] = upd.archetype
+            elif upd.type is not None and not merged.get("archetype"):
+                merged["archetype"] = classify(merged["name"] + " " + merged["type"])
+            if upd.sensors is not None:
+                merged["sensors"] = upd.sensors
+            if upd.weapons is not None:
+                merged["weapons"] = upd.weapons
+            if upd.stationary is not None:
+                merged["stationary"] = upd.stationary
+            if upd.speedMps is not None:
+                merged["speed"] = upd.speedMps
+            if upd.role is not None:
+                merged["role"] = upd.role
+            if upd.behavior is not None:
+                merged["behavior"] = upd.behavior
+            if upd.engagement is not None:
+                merged["engagement"] = deepcopy(upd.engagement)
+            if upd.sensorConfigs is not None:
+                merged["sensorConfigs"] = deepcopy(upd.sensorConfigs)
+            if upd.weaponConfigs is not None:
+                merged["weaponConfigs"] = deepcopy(upd.weaponConfigs)
+            if upd.metadata is not None:
+                merged["metadata"] = {**merged.get("metadata", {}), **deepcopy(upd.metadata)}
+
+            # Recompute geometry if spatial fields changed
+            if any(
+                v is not None for v in (upd.position, upd.route, upd.targetArea, upd.stationary)
+            ):
+                base_pos = upd.position or f"{merged['lat']},{merged['lon']}/{merged.get('alt_m', 0)}m"
+                kind = merged.get("archetype") or classify(merged["name"] + " " + merged.get("type", ""))
+                stationary = bool(merged.get("stationary", False))
+                req_route = upd.route
+                if req_route is None and not stationary and not upd.targetArea and merged.get("track"):
+                    req_route = [
+                        Waypoint(
+                            lat=float(pt["lat"]),
+                            lon=float(pt["lon"]),
+                            altM=float(pt.get("alt_m", merged.get("alt_m", 0))),
+                            type=pt.get("type") if pt.get("type") in ("IP", "TurnPoint", "TARGET") else None,
+                            label=pt.get("text"),
+                        )
+                        for pt in merged["track"]
+                    ]
+                temp = Platform(
+                    name=merged["name"],
+                    side=merged.get("side", "red"),
+                    type=merged.get("type", ""),
+                    archetype=kind if kind in ("air", "ship", "ground", "awacs") else None,
+                    position=base_pos,
+                    route=req_route,
+                    targetArea=upd.targetArea or "",
+                    stationary=stationary,
+                )
+                pts = route(temp, platform_index[upd.name], kind, area_models, warnings)
+                start = pts[0]
+                merged.update(
+                    rounded(
+                        dict(
+                            lat=start["lat"],
+                            lon=start["lon"],
+                            alt_m=start["alt_m"],
+                            track=[] if stationary else list(map(rounded, pts)),
+                        )
+                    )
+                )
+                if upd.speedMps is None:
+                    merged["speed"] = 0 if stationary or kind == "ground" else merged.get("speed") or (
+                        15 if kind == "ship" else 60
+                    )
+            platforms[platform_index[upd.name]] = merged
+        else:
+            if not upd.side:
+                raise ValueError(f"新增平台「{upd.name}」必须提供 side（如 red/blue/white）")
+            new_plat = Platform(
+                name=upd.name,
+                side=upd.side,
+                type=upd.type or "",
+                archetype=upd.archetype,
+                sensors=upd.sensors or "",
+                weapons=upd.weapons or "",
+                position=upd.position or "",
+                route=upd.route,
+                targetArea=upd.targetArea or "",
+                stationary=bool(upd.stationary) if upd.stationary is not None else False,
+                speedMps=upd.speedMps,
+                role=upd.role or "",
+                behavior=upd.behavior or "",
+                engagement=upd.engagement,
+                sensorConfigs=upd.sensorConfigs or [],
+                weaponConfigs=upd.weaponConfigs or [],
+                metadata=upd.metadata or {},
+            )
+            kind = new_plat.archetype or classify(new_plat.name + " " + new_plat.type)
+            pts = route(new_plat, len(platforms) + idx_offset, kind, area_models, warnings)
+            start = pts[0]
+            speed = (
+                new_plat.speedMps
+                if new_plat.speedMps is not None
+                else (0 if new_plat.stationary or kind == "ground" else 15 if kind == "ship" else 60)
+            )
+            entry = rounded(
+                dict(
+                    name=new_plat.name,
+                    side=_normalize_side(new_plat.side),
+                    type=new_plat.type,
+                    archetype=kind,
+                    lat=start["lat"],
+                    lon=start["lon"],
+                    alt_m=start["alt_m"],
+                    speed=speed,
+                    stationary=new_plat.stationary,
+                    weapons=new_plat.weapons,
+                    sensors=new_plat.sensors,
+                    track=[] if new_plat.stationary else list(map(rounded, pts)),
+                )
+            )
+            platform_index[new_plat.name] = len(platforms)
+            platforms.append(_attach_platform_extras(entry, new_plat))
+    scene["platforms"] = platforms
+    if parent_ref:
+        scene["parentSceneRef"] = parent_ref
+    if patch.changeSummary.strip():
+        scene["changeSummary"] = patch.changeSummary.strip()
+    scene["source"] = patch.source
+    return scene, warnings
 
 
 def position(raw):

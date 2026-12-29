@@ -17,7 +17,7 @@ from .api import create_app
 from .scenario import Preview, render
 from .simulation import Run, execute, parse_events, render_wsf
 from .storage import Project, Settings, dump
-from .tools import Entry, Plan, Search, knowledge, save_plan
+from .tools import Entry, Plan, Search, create_metadata, knowledge, save_plan
 
 
 class BackendTests(unittest.TestCase):
@@ -117,6 +117,10 @@ with TestClient(create_app()) as client:
         self.assertFalse(self.project.path.exists())
 
     def test_versions_export_and_corrupt_snapshot(self):
+        create_metadata(
+            self.project,
+            Preview(title="元数据", deployment=[], areas=[]),
+        )
         plan = Plan(title="甲", intent="", constraints="", tasks=[])
         a = save_plan(self.project, plan)
         plan.title = "乙"

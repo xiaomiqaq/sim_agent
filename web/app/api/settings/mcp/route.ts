@@ -35,7 +35,9 @@ async function handle(request: Request) {
     if (!response.ok) {
       return reply({ error: result.error || "后端不支持 MCP 配置，请更新并重启服务" }, response.status)
     }
-    if (request.method === "POST") return reply({ ok: result.ok, tool: result.tool }, 200)
+    if (request.method === "POST") {
+      return reply({ ok: result.ok, tool: result.tool, tools: Array.isArray(result.tools) ? result.tools : [] }, 200)
+    }
     const { mode, url, tool, hasToken, source } = result
     return reply({ mode, url, tool, hasToken, source }, 200)
   } catch {

@@ -88,9 +88,28 @@ def render_wsf(platforms, duration):
     }
 
 
+_KEY_EVENTS = {
+    "SIMULATION_STARTING",
+    "SIMULATION_COMPLETE",
+    "PLATFORM_ADDED",
+    "PLATFORM_DELETED",
+    "PLATFORM_KILLED",
+    "PLATFORM_BROKEN",
+    "SENSOR_TRACK_INITIATED",
+    "SENSOR_TRACK_DROPPED",
+    "WEAPON_FIRED",
+    "WEAPON_HIT",
+    "WEAPON_MISSED",
+    "WEAPON_TERMINATED",
+    "COMMENT",
+}
+
+
 def parse_events(lines):
     counts = Counter()
-    events, duration = [], 0
+    events, duration = [], 0.0
+    lost_platforms = set()
+    completed = False
     for line in lines:
         match = re.match(r"^\s*(\d+(?:\.\d+)?)\s+([A-Za-z_]\w*)(?:\s+.*)?$", line)
         if not match:
@@ -98,28 +117,86 @@ def parse_events(lines):
         t, name = float(match[1]), match[2]
         duration = max(duration, t)
         counts[name] += 1
-        if len(events) == 200 or not (
-            name
-            in ("SENSOR_TRACK_INITIATED", "PLATFORM_ADDED", "PLATFORM_DELETED", "SIMULATION_STARTING")
-            or name.startswith("WEAPON_")
+        parts = line.split()
+        if name == "SIMULATION_COMPLETE":
+            completed = True
+        elif name in ("PLATFORM_KILLED", "PLATFORM_BROKEN") or (
+            name == "PLATFORM_DELETED" and t > 0 and not completed
         ):
+            if len(parts) > 2:
+                lost_platforms.add(parts[2])
+        if len(events) >= 300 or not (name in _KEY_EVENTS or name.startswith("WEAPON_")):
             continue
         event = dict(time=t, type=name, raw=line.strip())
-        if name == "SENSOR_TRACK_INITIATED":
-            event.update(zip(("tracker", "target"), line.split()[2:4]))
+        if name in ("SENSOR_TRACK_INITIATED", "SENSOR_TRACK_DROPPED") and len(parts) >= 4:
+            event["tracker"], event["target"] = parts[2], parts[3]
+        elif name in ("PLATFORM_ADDED", "PLATFORM_DELETED", "PLATFORM_KILLED", "PLATFORM_BROKEN") and len(parts) >= 3:
+            event["platform"] = parts[2]
+        elif name.startswith("WEAPON_") and len(parts) >= 3:
+            event["weapon"] = parts[2]
+            if len(parts) >= 4:
+                event["target"] = parts[3]
         events.append(event)
+    weapon_events = sum(n for k, n in counts.items() if "WEAPON" in k)
     return dict(
         events=events,
         summary=dict(
             totalEvents=counts.total(),
             byType=dict(counts),
             detections=counts["SENSOR_TRACK_INITIATED"],
-            weaponEvents=sum(n for k, n in counts.items() if "WEAPON" in k),
+            tracksDropped=counts["SENSOR_TRACK_DROPPED"],
+            weaponFired=counts["WEAPON_FIRED"],
+            weaponHits=counts["WEAPON_HIT"],
+            weaponMisses=counts["WEAPON_MISSED"],
+            weaponEvents=weapon_events,
+            platformsAdded=counts["PLATFORM_ADDED"],
+            platformsLost=len(lost_platforms) or (counts["PLATFORM_KILLED"] + counts["PLATFORM_BROKEN"]),
+            lostPlatforms=sorted(lost_platforms),
             simulationDuration=duration,
-            platformsLost=0,
-            truncated=counts.total() > 200,
+            truncated=counts.total() > 300,
         ),
     )
+
+
+def read_run_log(project, run_id: str, stream: str = "stdout", query: str = "", offset: int = 0, limit: int = 120):
+    """Read a bounded slice of stdout, stderr or events.evt for a recorded run in this project."""
+    data = project.snapshot()
+    run = next((r for r in data.get("runs", []) if r.get("runId") == run_id), None)
+    if not run:
+        raise ValueError("未找到指定的运行记录")
+    if stream == "stdout":
+        rel = run.get("stdoutPath")
+    elif stream == "stderr":
+        rel = run.get("stderrPath")
+    elif stream == "events":
+        entry = run.get("projectEntryPath")
+        rel = str(Path(entry).parent.as_posix() + "/events.evt") if entry else None
+    else:
+        raise ValueError("仅支持读取 stdout、stderr 或 events 日志")
+    if not rel:
+        return {"ok": True, "available": False, "stream": stream, "lines": [], "totalLines": 0}
+    target = scoped(project.workspace, *rel.split("/"))
+    if not target.is_file():
+        return {"ok": True, "available": False, "stream": stream, "path": rel, "lines": [], "totalLines": 0}
+    text = target.read_bytes()[: 2 * 1024 * 1024].decode("utf8", errors="replace")
+    all_lines = text.splitlines()
+    needle = query.strip().casefold()
+    if needle:
+        matched = [f"{i}: {line[:300]}" for i, line in enumerate(all_lines, 1) if needle in line.casefold()]
+    else:
+        matched = [f"{i}: {line[:300]}" for i, line in enumerate(all_lines, 1)]
+    offset = max(0, int(offset))
+    limit = max(1, min(int(limit), 200))
+    return {
+        "ok": True,
+        "available": True,
+        "stream": stream,
+        "path": rel,
+        "totalLines": len(all_lines),
+        "matchedLines": len(matched),
+        "offset": offset,
+        "lines": matched[offset : offset + limit],
+    }
 
 
 async def execute(command, folder, prefix, timeout):
@@ -257,8 +334,14 @@ async def simulate(project, request, progress):
     record.update(project.export(dest))
     iteration = dict(
         round=len(data["iterations"]) + 1,
-        strategy=request.strategy or f"Run {len(data['iterations']) + 1}",
+        strategy=request.strategy
+        or (plan or {}).get("strategy")
+        or (plan or {}).get("title")
+        or f"Run {len(data['iterations']) + 1}",
         plan=plan,
+        planPath=plan_path,
+        scenarioId=ident,
+        sceneRef=saved.get("sceneRef") or data.get("sceneRef"),
         runId=record["runId"],
         status=status,
         exitCode=code,
@@ -270,6 +353,8 @@ async def simulate(project, request, progress):
     )
     data["runs"].insert(0, record)
     data["iterations"].insert(0, iteration)
+    data["currentRound"] = iteration["round"]
+    data["currentStrategy"] = iteration["strategy"]
     data["stage"] = "analyze"
     project.save(data)
     if status == "cancelled":

@@ -11,11 +11,13 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from pydantic import BaseModel, Field
 
+from .authoring import PREFIX, load_sources
 from .conversation import stream, validate_resume
 from .history import History
 from .mcp_config import settings_router
 from .protocol import uid
-from .storage import Project, Settings, validate_id
+from .simulation import read_run_log
+from .storage import Project, Settings, scoped, validate_id
 
 CAPABILITIES = {
     "humanInTheLoop": {
@@ -145,6 +147,47 @@ def create_app(settings=None):
     @app.get("/threads/{thread}/pending_interrupts")
     async def parked(context=Depends(existing)):
         return {"interrupts": context[1]["pending"]}
+
+    @app.get("/threads/{thread}/scenarios/{scenario_id}/files")
+    async def scenario_files(scenario_id: str, context=Depends(existing)):
+        project, _ = context
+        try:
+            ident = validate_id(scenario_id)
+            if not ident.startswith(PREFIX):
+                raise HTTPException(404, "仅支持查看 WSF 源码版本")
+            files = load_sources(project, ident)
+            manifest = json.loads(
+                scoped(project.file("scenarios", ident), "source.json").read_text("utf8")
+            )
+            return {
+                "scenarioId": ident,
+                "files": files,
+                "check": manifest.get("check"),
+                "sceneRef": manifest.get("sceneRef"),
+                "planPath": manifest.get("planPath"),
+                "inputSha256": manifest.get("inputSha256"),
+                "endTimeSeconds": manifest.get("endTimeSeconds"),
+            }
+        except HTTPException:
+            raise
+        except FileNotFoundError as exc:
+            raise HTTPException(404, "未找到该场景版本") from exc
+        except (ValueError, OSError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.get("/threads/{thread}/runs/{run_id}/logs")
+    async def run_logs(
+        run_id: str,
+        stream: str = "stdout",
+        offset: int = 0,
+        limit: int = 120,
+        context=Depends(existing),
+    ):
+        project, _ = context
+        try:
+            return read_run_log(project, run_id, stream=stream, offset=offset, limit=limit)
+        except ValueError as exc:
+            raise HTTPException(404, str(exc)) from exc
 
     @app.post("/threads/{thread}/cancel")
     async def cancel(context=Depends(existing)):

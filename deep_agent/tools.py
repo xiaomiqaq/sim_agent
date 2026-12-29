@@ -8,10 +8,10 @@ from uuid import uuid4
 
 from langchain_core.tools import StructuredTool
 from langgraph.config import get_stream_writer
+from pydantic import Field
 
-from .scenario import Input, Preview, render
+from .scenario import Input, Preview, ScenePatch, apply_scene_patch, normalize_scene, render
 from .simulation import Run, simulate
-from .sampling import LessonRequest, create_lesson
 from .storage import RESOURCES, dump, now, scoped, version, write_json
 
 
@@ -31,6 +31,13 @@ class Plan(Input):
     intent: str
     constraints: str
     tasks: list[Task]
+    strategy: str = Field(default="", max_length=1000)
+    revisionNotes: str = Field(default="", max_length=2000)
+    sceneUpdates: ScenePatch | None = None
+
+
+class ProjectStateQuery(Input):
+    pass
 
 
 class Entry(Input):
@@ -62,9 +69,144 @@ class Skill(Input):
     name: Literal["afsim-skill"]
 
 
+class MetadataRequest(Preview):
+    """Natural-language scene already normalized into typed map metadata."""
+
+    purpose: str = Field(default="", max_length=2000)
+
+
+def create_metadata(project, request):
+    data = project.snapshot()
+    scene, warnings = normalize_scene(request)
+    scene["source"] = "initial"
+    revision = "meta-" + version()
+    update = {
+        **data,
+        "scenarioId": None,
+        "scenarioPath": None,
+        "sceneRef": revision,
+        "initialSceneRef": revision,
+        "scene": scene,
+        "stage": "generate",
+        "title": request.title,
+    }
+    if scene.get("missionGoal"):
+        update["missionGoal"] = scene["missionGoal"]
+    if scene.get("successCriteria"):
+        update["successCriteria"] = scene["successCriteria"]
+    project.save(update)
+    return dict(
+        ok=True,
+        persisted=True,
+        metadataId=revision,
+        sceneRef=revision,
+        scene=scene,
+        warnings=warnings,
+        next="planning",
+    )
+
+
+def update_metadata(project, request: ScenePatch):
+    data = project.snapshot()
+    if not data.get("sceneRef") or not data.get("scene"):
+        raise ValueError("请先创建初始场景元数据，再进行增量修改")
+    parent_ref = data["sceneRef"]
+    scene, warnings = apply_scene_patch(data["scene"], request, parent_ref=parent_ref)
+    revision = "meta-" + version()
+    update = {
+        **data,
+        "scenarioId": None,
+        "scenarioPath": None,
+        "sceneRef": revision,
+        "scene": scene,
+        "title": scene.get("title") or data.get("title") or "AFSIM 工程",
+    }
+    if scene.get("missionGoal"):
+        update["missionGoal"] = scene["missionGoal"]
+    if scene.get("successCriteria") is not None:
+        update["successCriteria"] = scene["successCriteria"]
+    project.save(update)
+    return dict(
+        ok=True,
+        persisted=True,
+        metadataId=revision,
+        sceneRef=revision,
+        parentSceneRef=parent_ref,
+        changeSummary=request.changeSummary,
+        scene=scene,
+        warnings=warnings,
+    )
+
+
+def get_project_state(project, _request=None):
+    data = project.snapshot()
+    scene = data.get("scene") or {}
+    iterations = data.get("iterations") or []
+    runs = data.get("runs") or []
+    latest_iter = iterations[0] if iterations else None
+    latest_run = runs[0] if runs else None
+    return dict(
+        ok=True,
+        projectId=data["projectId"],
+        title=data.get("title", ""),
+        stage=data.get("stage", "generate"),
+        missionGoal=data.get("missionGoal") or scene.get("missionGoal", ""),
+        successCriteria=data.get("successCriteria") or scene.get("successCriteria", []),
+        currentRound=len(iterations),
+        currentStrategy=data.get("currentStrategy") or (data.get("plan") or {}).get("strategy", ""),
+        sceneRef=data.get("sceneRef"),
+        initialSceneRef=data.get("initialSceneRef"),
+        planPath=data.get("planPath"),
+        planSceneRef=data.get("planSceneRef"),
+        scenarioId=data.get("scenarioId"),
+        scenarioPath=data.get("scenarioPath"),
+        platformCount=len(scene.get("platforms", [])),
+        areaCount=len(scene.get("areas", [])),
+        latestRun=(
+            dict(
+                runId=latest_run["runId"],
+                scenarioId=latest_run.get("scenarioId"),
+                status=latest_run.get("status"),
+                exitCode=latest_run.get("exitCode"),
+                durationMs=latest_run.get("durationMs"),
+                error=latest_run.get("error"),
+            )
+            if latest_run
+            else None
+        ),
+        latestAnalysis=(
+            dict(
+                round=latest_iter["round"],
+                strategy=latest_iter.get("strategy", ""),
+                verdict=latest_iter.get("verdict"),
+                analysisSummary=latest_iter.get("analysisSummary"),
+                failureReason=latest_iter.get("failureReason"),
+                advice=latest_iter.get("advice"),
+                shouldIterate=latest_iter.get("shouldIterate"),
+            )
+            if latest_iter
+            else None
+        ),
+    )
+
+
 def save_plan(project, request):
     data = project.snapshot()
-    plan = request.model_dump(exclude_unset=True)
+    if not data.get("sceneRef") or not data.get("scene"):
+        raise ValueError("请先创建场景元数据，再开始规划")
+    base_scene_ref = data["sceneRef"]
+    scene_ref = base_scene_ref
+    scene = data["scene"]
+    scene_warnings = []
+    if request.sceneUpdates is not None:
+        patch = request.sceneUpdates.model_copy(update={"source": "plan"})
+        scene, scene_warnings = apply_scene_patch(scene, patch, parent_ref=base_scene_ref)
+        scene_ref = "meta-" + version()
+    plan = request.model_dump(exclude_unset=True, exclude={"sceneUpdates"})
+    for optional_key in ("strategy", "revisionNotes"):
+        if plan.get(optional_key) == "":
+            plan.pop(optional_key, None)
+    strategy = request.strategy.strip() if request.strategy else request.title
     dest = project.file("plans", version())
     dest.mkdir(parents=True)
     lines = [
@@ -78,8 +220,10 @@ def save_plan(project, request):
         "",
         request.constraints or "（未填写）",
         "",
-        "## 任务",
     ]
+    if request.revisionNotes:
+        lines.extend(["## 本轮调整说明", "", request.revisionNotes, ""])
+    lines.append("## 任务")
     for i, task in enumerate(plan["tasks"], 1):
         title = task.get("name") or task.get("goal") or f"任务 {i}"
         if task.get("phase"):
@@ -88,10 +232,37 @@ def save_plan(project, request):
         lines.extend(f"- {k}: {v}" for k, v in task.items() if v and k not in ("name", "goal", "phase"))
     write_json(dest / "plan.json", plan)
     (dest / "plan.md").write_text("\n".join(lines) + "\n", "utf8")
-    write_json(dest / "meta.json", dict(projectId=project.thread, createdAt=now()))
+    meta = dict(
+        projectId=project.thread,
+        createdAt=now(),
+        sceneRef=scene_ref,
+        baseSceneRef=base_scene_ref,
+    )
+    write_json(dest / "meta.json", meta)
     result = dict(projectId=project.thread, plan=plan, planPath=project.relative(dest))
-    project.save({**data, **result, "title": request.title, "stage": "plan"})
-    return dict(ok=True, **result, files=["plan.json", "plan.md", "meta.json"], **project.export(dest))
+    updated_data = {
+        **data,
+        **result,
+        "sceneRef": scene_ref,
+        "scene": scene,
+        "currentStrategy": strategy,
+        "title": request.title,
+        "stage": "plan",
+    }
+    if scene_ref != base_scene_ref:
+        updated_data["scenarioId"] = None
+        updated_data["scenarioPath"] = None
+    project.save(updated_data, pin_scene=True)
+    return dict(
+        ok=True,
+        **result,
+        sceneRef=scene_ref,
+        baseSceneRef=base_scene_ref,
+        sceneUpdated=scene_ref != base_scene_ref,
+        sceneWarnings=scene_warnings,
+        files=["plan.json", "plan.md", "meta.json"],
+        **project.export(dest),
+    )
 
 
 def knowledge(project, request):
@@ -167,20 +338,28 @@ def analyze(project, request):
 
 
 TOOLS = {
-    "createSamplingLesson": (
-        LessonRequest,
-        "Use the configured MCP planner to build a fixed-station sampling clock example. "
-        "Preview by default. Set save=true only on a request to save. Does not run mission.",
-        create_lesson,
+    "createMetadata": (
+        MetadataRequest,
+        "Create the authoritative initial scene metadata first. Updates the map and does not write WSF or run AFSIM.",
+        create_metadata,
+    ),
+    "updateMetadata": (
+        ScenePatch,
+        "Incrementally update authoritative scene metadata (platforms, routes, engagements, areas, missionGoal) as a new immutable version.",
+        update_metadata,
+    ),
+    "getProjectState": (
+        ProjectStateQuery,
+        "Read the authoritative project overview: missionGoal, stage, currentRound, currentStrategy, sceneRef, planPath, scenarioId, latest run and analysis.",
+        get_project_state,
     ),
     "previewScenario": (
         Preview,
         "Validate a scenario in memory only.",
         render,
     ),
-    "savePlan": (Plan, "Save a structured mission plan as a new version.", save_plan),
-    "runScenario": (Run, "Run an exact generated scenario after approval.", simulate),
-    "analyzeRun": (Analysis, "Assess a completed simulation against its plan.", analyze),
+    "runScenario": (Run, "Run an exact generated scenario in AFSIM mission.exe.", simulate),
+    "analyzeRun": (Analysis, "Assess a completed simulation against its plan using rule-based checks.", analyze),
     "addBlueForce": (Entry, "Save a platform in the user's private knowledge base.", knowledge),
     "searchBlueForce": (Search, "Find previously saved platforms.", knowledge),
     "readSkill": (
@@ -199,9 +378,7 @@ def bind_tools(project):
             request = schema(**kwargs)
             async with lock:
                 try:
-                    if name == "createSamplingLesson":
-                        result = await operation(project, request)
-                    elif name == "runScenario":
+                    if name == "runScenario":
                         writer = get_stream_writer()
                         result = await operation(
                             project, request, lambda label: writer({"progress": label})

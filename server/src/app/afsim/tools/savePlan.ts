@@ -1,3 +1,4 @@
+import { exportArtifact } from "../../../lib/artifact-export.js"
 import type { B4ToolContext, ToolDisplay } from "@b4run/sdk"
 import { randomUUID } from "node:crypto"
 import { projectFile, readProject, writeProject } from "../../../lib/project-store.js"
@@ -5,6 +6,8 @@ import type { MissionTask } from "../../../lib/domain.js"
 
 interface SavedPlan {
   ok: true
+  exportPath?: string
+  exportWarning?: string
   projectId: string
   plan: Record<string, unknown>
   planPath: string
@@ -41,12 +44,16 @@ export default async (
   await ctx.fs.writeFile(`${planPath}/meta.json`, `${JSON.stringify({ projectId: project.projectId, createdAt: new Date().toISOString() }, null, 2)}\n`)
   const next = { ...project, title: plan.title, stage: "plan" as const, plan, planPath }
   const saved = await writeProject(ctx, next)
-  return { result: { ok: true, projectId: project.projectId, plan, planPath, files: ["plan.json", "plan.md", "meta.json"] }, state: saved.state }
+  const exported = await exportArtifact("plans", planPath)
+  return { result: { ok: true, ...exported, projectId: project.projectId, plan, planPath, files: ["plan.json", "plan.md", "meta.json"] }, state: saved.state }
 }
 
 export const display = {
   icon: "write",
   running: ({ title }) => `Saving mission plan: ${title}`,
-  done: (_input, output) => `Saved ${output.result.files.join(", ")} to ${output.result.planPath}`,
+  done: (_input, { result }) => [
+    `Saved ${result.files.join(", ")} to ${result.planPath}`,
+    result.exportPath ? `已导出到 ${result.exportPath}` : result.exportWarning,
+  ].filter(Boolean).join(" · "),
   failed: (input) => `Could not save mission plan: ${input.title}`,
 } satisfies ToolDisplay<SavePlanInput, SavePlanOutput>

@@ -1,0 +1,183 @@
+"""Dedicated simulation analysis subagent that evaluates whether a strategy met its goals."""
+
+import asyncio
+from typing import Literal
+
+from langchain.agents import create_agent
+from langchain.agents.middleware import ModelCallLimitMiddleware, wrap_model_call
+from langchain_core.messages import AIMessage
+from langchain_core.runnables import RunnableConfig, RunnableLambda
+from langchain_core.tools import tool
+from langgraph.checkpoint.memory import InMemorySaver
+from pydantic import Field
+
+from .scenario import Input
+from .simulation import read_run_log
+from .storage import dump
+
+PROMPT = """You are analysis-agent, the AFSIM simulation results analyst.
+Your sole responsibility is to determine whether the current round's strategy actually achieved
+the mission goals based strictly on persisted simulation evidence (events.evt, stdout.log,
+stderr.log, run manifest, and the round's saved plan & metadata).
+
+Workflow:
+1. Call read_run_context with the runId to inspect the mission goal, success criteria, round plan,
+   scenario metadata, process status, and event summary.
+2. Call read_run_logs (stdout / events / stderr) when needed to inspect WSF_SCRIPT_PROCESSOR
+   observations, weapon engagements, detections, losses, or runtime errors.
+3. Call save_analysis with a clear verdict ("met", "not_met", "partial", or "failed"), concise
+   analysisSummary, concrete failureReason (if not fully met), actionable advice for the next
+   strategy iteration, shouldIterate (true if another planning round is needed), and per-objective
+   assessments backed by observed evidence.
+
+Rules:
+- Never fabricate simulation events, hits, detections, or platform outcomes.
+- Distinguish process/script failure (failed) from tactical/strategy failure (not_met / partial).
+- If the strategy failed or only partially met goals, give concrete, tactical and parameter-level
+  advice so planner-agent can improve the next round.
+- Only a successful save_analysis receipt means analysis is complete.
+"""
+
+
+class ObjectiveAssessment(Input):
+    goal: str = Field(min_length=1, max_length=300)
+    status: Literal["met", "not_met", "unknown"]
+    detail: str = Field(min_length=1, max_length=1000)
+    evidence: str = Field(default="", max_length=500)
+
+
+class SaveAnalysisInput(Input):
+    runId: str = Field(min_length=1, max_length=100)
+    verdict: Literal["met", "not_met", "partial", "failed"]
+    analysisSummary: str = Field(min_length=1, max_length=2000)
+    failureReason: str = Field(default="", max_length=2000)
+    advice: str = Field(default="", max_length=2000)
+    shouldIterate: bool
+    objectives: list[ObjectiveAssessment] = Field(default_factory=list, max_length=30)
+
+
+def save_run_analysis(project, request: SaveAnalysisInput):
+    data = project.snapshot()
+    run = next((r for r in data.get("runs", []) if r.get("runId") == request.runId), None)
+    if not run:
+        raise ValueError("未找到对应的运行记录，无法保存分析结论")
+    item = next((r for r in data.get("iterations", []) if r.get("runId") == request.runId), None)
+    if not item:
+        raise ValueError("未找到对应的轮次记录")
+    objectives = [obj.model_dump() for obj in request.objectives]
+    item.update(
+        verdict=request.verdict,
+        analysisSummary=request.analysisSummary.strip(),
+        failureReason=request.failureReason.strip() or item.get("failureReason") or None,
+        advice=request.advice.strip(),
+        shouldIterate=request.shouldIterate,
+        objectives=objectives,
+    )
+    data["stage"] = "analyze"
+    project.save(data)
+    return dict(
+        ok=True,
+        persisted=True,
+        runId=request.runId,
+        round=item["round"],
+        strategy=item.get("strategy", ""),
+        verdict=request.verdict,
+        analysisSummary=item["analysisSummary"],
+        failureReason=item.get("failureReason"),
+        advice=item["advice"],
+        shouldIterate=request.shouldIterate,
+        allMet=request.verdict == "met",
+        objectives=objectives,
+    )
+
+
+def analysis_agent(model, project):
+    gate = asyncio.Lock()
+
+    async def run(state, config: RunnableConfig):
+        async with gate:
+            saved_receipt = None
+
+            @tool
+            async def read_run_context(runId: str = "") -> str:
+                """Read the run manifest, event summary, round strategy/plan, and mission goal."""
+                data = project.snapshot()
+                runs = data.get("runs", [])
+                if not runs:
+                    return dump({"ok": False, "error": "当前工程还没有仿真运行记录"})
+                target_id = runId.strip() or runs[0]["runId"]
+                record = next((r for r in runs if r.get("runId") == target_id), None)
+                if not record:
+                    return dump({"ok": False, "error": f"未找到运行记录 {target_id}"})
+                iteration = next(
+                    (it for it in data.get("iterations", []) if it.get("runId") == target_id), None
+                )
+                scene = data.get("scene")
+                scene_ref = (iteration or {}).get("sceneRef")
+                if scene_ref and scene_ref != data.get("sceneRef"):
+                    try:
+                        scene = project.scene_view(scene_ref)
+                    except ValueError:
+                        pass
+                return dump(
+                    {
+                        "ok": True,
+                        "runId": target_id,
+                        "missionGoal": data.get("missionGoal") or (scene or {}).get("missionGoal", ""),
+                        "successCriteria": data.get("successCriteria")
+                        or (scene or {}).get("successCriteria", []),
+                        "round": (iteration or {}).get("round"),
+                        "strategy": (iteration or {}).get("strategy", ""),
+                        "plan": (iteration or {}).get("plan"),
+                        "sceneRef": scene_ref or data.get("sceneRef"),
+                        "scene": scene,
+                        "run": record,
+                    }
+                )
+
+            @tool
+            async def read_run_logs(
+                runId: str,
+                stream: Literal["stdout", "stderr", "events"] = "stdout",
+                query: str = "",
+                offset: int = 0,
+                limit: int = 120,
+            ) -> str:
+                """Read or filter stdout.log, stderr.log, or events.evt for a simulation run."""
+                try:
+                    return dump(read_run_log(project, runId, stream, query, offset, limit))
+                except (ValueError, OSError) as exc:
+                    return dump({"ok": False, "error": str(exc)})
+
+            @tool(args_schema=SaveAnalysisInput)
+            async def save_analysis(**kwargs) -> str:
+                """Persist the structured round analysis verdict, failure reason, and iteration advice."""
+                nonlocal saved_receipt
+                try:
+                    saved_receipt = save_run_analysis(project, SaveAnalysisInput(**kwargs))
+                    return dump(saved_receipt)
+                except (ValueError, OSError) as exc:
+                    return dump({"ok": False, "error": str(exc)})
+
+            @wrap_model_call
+            async def finish_after_save(request, handler):
+                if saved_receipt:
+                    return AIMessage(content="Analyzed")
+                return await handler(request)
+
+            agent = create_agent(
+                model=model,
+                system_prompt=PROMPT,
+                tools=[read_run_context, read_run_logs, save_analysis],
+                middleware=[finish_after_save, ModelCallLimitMiddleware(run_limit=10)],
+                checkpointer=InMemorySaver(),
+            )
+            await agent.ainvoke({"messages": state["messages"][-1:]}, config)
+            receipt = saved_receipt or {"ok": False, "persisted": False, "error": "未保存分析结论"}
+            return {"messages": [AIMessage(content=dump(receipt))], "structured_response": receipt}
+
+    return {
+        "name": "analysis-agent",
+        "description": "Analyze completed or failed AFSIM simulation runs against mission goals, determine if the strategy succeeded, and produce failure causes and next-round iteration advice.",
+        "runnable": RunnableLambda(run),
+    }

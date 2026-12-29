@@ -56,3 +56,15 @@ test("the detail panel only contains goals from the selected run", () => {
   assert.match(html,/第 2 轮 · 运行详情/)
   assert.match(render("analyze", {iterations}),/逐轮策略与结果/)
 })
+
+test("revision page compares the latest two rounds and shows analysis advice", () => {
+  const iterations = [
+    { runId: "r2", round: 2, strategy: "侧翼迂回", status: "succeeded", verdict: "met", analysisSummary: "命中目标", advice: "可归档", createdAt: "2026-12-29T02:00:00Z", summary: { weaponHits: 1, weaponEvents: 2 } },
+    { runId: "r1", round: 1, strategy: "正面突防", status: "succeeded", verdict: "not_met", failureReason: "未命中", advice: "改用迂回", createdAt: "2026-12-29T01:00:00Z", summary: { weaponHits: 0, weaponEvents: 1 } },
+  ]
+  const html = render("revise", { iterations })
+  assert.match(html, /最新两轮对比/)
+  assert.match(html, /侧翼迂回/)
+  assert.match(html, /正面突防/)
+  assert.match(html, /改用迂回/)
+})

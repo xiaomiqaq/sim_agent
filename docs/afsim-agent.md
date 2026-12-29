@@ -1,6 +1,8 @@
 # afsim-agent 工程写入说明
 
-`afsim-agent` 是 Python Deep Agents 后端中的专用 AFSIM 源码作者。主 Agent 通过 `task` 委派工作，作者在当前 owner 和 thread 的临时草稿中操作文件，最后通过 `finish_project` 发布不可变版本。
+工作流按阶段执行。主 Agent 先调用 `createMetadata` 保存版本化场景元数据，现有前端轮询工程状态并把元数据绘制到 MapLibre。然后主 Agent 委派 `planner-agent`。它读取当前 `sceneRef`，发现 MCP 规划工具的输入 JSON Schema，调用工具并保存结构化计划。只有规划版本关联当前 `sceneRef` 后，主 Agent 才能委派 `afsim-agent`。
+
+`afsim-agent` 是 Python Deep Agents 后端中的专用 AFSIM 源码作者。它先用 `read_metadata` 读取权威场景和计划，再在当前 owner 和 thread 的临时草稿中操作文件，最后通过 `finish_project` 发布不可变版本。
 
 ## 可用操作
 
@@ -10,11 +12,12 @@
 - `remove_file` 删除尚未发布的草稿文件
 - `load_version` 将同一工程的 `wsf-...` 版本复制到新草稿后进行修订
 - `lookup_reference` 请求只读资料检索 Agent 查询 `afsim_doc` 或 `afsim_demo`
-- `finish_project` 检查静态 include 图，保存源码摘要、地图投影和校验回执
+- `read_metadata` 读取主 Agent 保存的场景元数据和当前计划
+- `finish_project` 检查静态 include 图并保存源码摘要和校验回执
 
 文件路径只能是草稿根目录下的相对路径。作者不能访问宿主机路径、凭据或其他工程，也不能启动 `mission.exe`。每次保存都会创建新的版本，旧版本保持不变。
 
-入口文件固定为 `scenario.txt`。每行使用一条 `include` 或 `include_once`，路径相对于工程根目录。入口应直接或间接引用所有源码文件，说明文档除外。工程最多 64 个文件，单个文件最多 128 KiB，总计最多 1 MiB。任务结束后清理临时草稿，未保存的修改不会带到下一轮。
+入口文件固定为 `scenario.txt`。每行使用一条 `include` 或 `include_once`，路径相对于工程根目录。入口应直接或间接引用所有源码文件，说明文档除外。工程最多 64 个文件，单个文件最多 128 KiB，总计最多 1 MiB。任务结束后清理临时草稿，未保存的修改不会带到下一轮。发布不会重写 Meta-data，场景版本记录其来源 `sceneRef` 和 `planPath`。
 
 ## 校验和运行
 
@@ -26,7 +29,7 @@
 
 ## 地图元数据
 
-`finish_project` 的 `title`、`platforms` 和 `areas` 是结构化地图投影。它们保存在版本的 `afsim-scene.json` 和项目元数据中。WSF 源码是 AFSIM 的实际输入，地图投影不会反向改写源码。
+Meta-data 来自主 Agent 的 `createMetadata`，由 `sceneRef` 标识，元素记录在工程的 `metadata/` 目录中。地图读取该版本的数据。WSF 工程保存对元数据版本和规划文件的引用，源码工具不能传入另一份地图投影覆盖元数据。AFSIM 文件自身可表达的信息受其格式限制。
 
 ## R04 验证
 

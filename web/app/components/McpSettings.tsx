@@ -4,12 +4,13 @@ import { useEffect, useState } from "react"
 import styles from "./mcp-settings.module.css"
 
 type Mode = "demo" | "http" | "off"
+type DiscoveredTool = { name: string; description?: string; required?: string[] }
 type Saved = { mode: Mode; url: string; tool: string; hasToken: boolean; source: "web" | "env" }
 type Draft = Pick<Saved, "mode" | "url" | "tool"> & { token: string; clearToken: boolean }
 type Action = "GET" | "POST" | "PUT" | "DELETE"
 type Notice = { kind: "success" | "error"; text: string }
 const options = [
-  ["demo", "本地示例", "stdio"],
+  ["demo", "本地参考", "stdio"],
   ["http", "外部服务", "Streamable HTTP"],
   ["off", "停用", "不连接"],
 ] as const
@@ -30,6 +31,7 @@ export function McpSettings() {
   const [draft, setDraft] = useState<Draft>()
   const [busy, setBusy] = useState<Action | null>("GET")
   const [notice, setNotice] = useState<Notice>()
+  const [discovered, setDiscovered] = useState<DiscoveredTool[]>([])
   const [reset, setReset] = useState(false)
 
   function accept(data: Saved) {
@@ -50,7 +52,14 @@ export function McpSettings() {
     try {
       const result = await request(action, action === "POST" || action === "PUT" ? draft : undefined, signal)
       if (action === "POST") {
-        setNotice({kind:"success", text:`连接成功，已找到工具 ${result.tool}，未执行规划。`})
+        const list = Array.isArray(result.tools) ? result.tools as DiscoveredTool[] : []
+        setDiscovered(list)
+        setNotice({
+          kind: "success",
+          text: list.length > 1
+            ? `连接成功，发现 ${list.length} 个只读规划工具（默认 ${result.tool}），未执行规划。`
+            : `连接成功，已找到工具 ${result.tool}，未执行规划。`,
+        })
       } else {
         accept(result)
         if (action !== "GET") setNotice({kind:"success", text:action === "DELETE"
@@ -72,7 +81,7 @@ export function McpSettings() {
   const external = draft?.mode === "http"
   const changedUrl = draft?.url.trim() !== saved?.url
   const keepToken = saved?.hasToken && !changedUrl
-  const invalid = external && (!draft?.url.trim() || !draft.tool.trim())
+  const invalid = external && !draft?.url.trim()
   const dirty = saved && draft && (draft.mode !== saved.mode || (external &&
     (changedUrl || draft.tool.trim() !== saved.tool || Boolean(draft.token) || draft.clearToken)))
 
@@ -85,19 +94,20 @@ export function McpSettings() {
       <legend>连接方式</legend>
       <div className={styles.modes}>
         {options.map(([mode, title, subtitle]) => <button key={mode} type="button"
-          aria-pressed={draft.mode === mode} onClick={() => change({mode})}>
+          aria-pressed={draft.mode === mode} onClick={() => { setDiscovered([]); change({mode}) }}>
           <b>{title}</b><small>{subtitle}</small>
         </button>)}
       </div>
       {external ? <>
         <label>服务地址
           <input type="url" value={draft.url} placeholder="https://planner.example.com/mcp" autoComplete="off"
-            onChange={event => change({url:event.target.value, token:"", clearToken:false})} />
-          <small>远程服务使用 HTTPS，本机可使用 HTTP。请勿在地址中填写密钥。</small>
+            onChange={event => { setDiscovered([]); change({url:event.target.value, token:"", clearToken:false}) }} />
+          <small>远程服务使用 HTTPS，本机可使用 HTTP（Streamable HTTP 协议）。请勿在地址中填写密钥。</small>
         </label>
-        <label>采样规划工具名
-          <input value={draft.tool} placeholder="plan_sampling" spellCheck={false} maxLength={128}
+        <label>规划工具名（可选）
+          <input value={draft.tool} placeholder="留空表示自动发现服务端全部只读工具" spellCheck={false} maxLength={128}
             onChange={event => change({tool:event.target.value})} />
+          <small>可先点击“测试连接”发现服务端工具列表，或指定单个固定工具名。</small>
         </label>
         <label>访问令牌（可选）
           <input value={draft.token} type="password" autoComplete="new-password" maxLength={4096}
@@ -108,9 +118,22 @@ export function McpSettings() {
         {keepToken && <label className={styles.clear}><input type="checkbox" checked={draft.clearToken}
           onChange={event => change({clearToken:event.target.checked, token:""})} />保存时清除令牌</label>}
       </> : <p className={styles.hint}>{draft.mode === "demo"
-        ? "使用随包的本地采样规划器 plan_sampling，无需填写地址和令牌。"
-        : "暂停 MCP 采样规划。保留已保存的连接信息，其他对话功能不受影响。"}</p>}
+        ? "使用内置参考规划器 plan_project（本地 stdio MCP），便于无外部服务时联调完整闭环。"
+        : "暂停外部规划 MCP。保留已保存的连接信息，其他对话功能不受影响。"}</p>}
     </fieldset>}
+    {discovered.length > 0 && <div className={styles.hint} aria-label="发现的 MCP 工具">
+      <b>已发现只读工具（{discovered.length}）：</b>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginTop: "6px" }}>
+        {external && <button type="button" className="small-button" onClick={() => change({ tool: "" })}>
+          自动发现全部
+        </button>}
+        {discovered.map((item) => <button key={item.name} type="button" className="small-button"
+          title={item.description || item.name}
+          onClick={() => external && change({ tool: item.name })}>
+          {item.name}{item.required?.length ? ` (${item.required.join(", ")})` : ""}
+        </button>)}
+      </div>
+    </div>}
     {notice && <p role={notice.kind === "error" ? "alert" : "status"} className={styles[notice.kind]}>{notice.text}</p>}
     {reset && <p role="status" className={styles.hint}>恢复后会删除工作台保存的连接和令牌，重新使用服务端环境配置。</p>}
     <div className={styles.actions}>

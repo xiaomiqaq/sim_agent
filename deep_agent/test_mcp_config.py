@@ -73,7 +73,8 @@ class ConfigTests(unittest.TestCase):
 
     def test_test_only_probes_and_never_saves(self):
         response = self.client.post(self.url, json={"mode": "demo"})
-        self.assertEqual(response.json(), {"ok": True, "transport": "demo", "tool": "plan_sampling"})
+        self.assertEqual(response.json()["tool"], "plan_project")
+        self.assertIn("inputSchema", response.json())
         self.assertFalse(config_path(self.settings).exists())
         self.assertEqual(self.client.get(self.url).json()["mode"], "http")
         with patch("deep_agent.planner_mcp.ClientSession.call_tool", new_callable=AsyncMock) as call:

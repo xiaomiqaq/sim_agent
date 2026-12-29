@@ -32,3 +32,19 @@ test("incomplete processes never show successful evaluation", () => {
   }
   assert.equal(roundReview({runId:"a",exitCode:null}).status,"unknown")
 })
+
+test("analysis-agent structured verdict, failure reason and advice are surfaced", () => {
+  const result = roundReview({
+    ...run,
+    verdict: "not_met",
+    analysisSummary: "策略未命中红方目标",
+    failureReason: "直飞路线过早暴露",
+    advice: "下一轮改用低空侧翼迂回",
+    shouldIterate: true,
+    objectives: [{ goal: "摧毁目标", detail: "0 命中", status: "not_met" }],
+  })
+  assert.equal(result.verdict, "未达成目标")
+  assert.equal(result.reason, "直飞路线过早暴露")
+  assert.equal(result.advice, "下一轮改用低空侧翼迂回")
+  assert.equal(result.shouldIterate, true)
+})

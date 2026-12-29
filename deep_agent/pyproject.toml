@@ -17,6 +17,7 @@ dependencies = [
     "aiosqlite==0.22.1",
     "httpx==0.29.0",
     "mcp==1.26.0",
+    "jsonschema==4.26.0",
     "pywin32==312; sys_platform == 'win32'",
 ]
 

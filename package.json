@@ -3,10 +3,19 @@
   "private": true,
   "workspaces": ["server", "web"],
   "engines": { "node": ">=24", "npm": ">=11" },
+  "dependencies": {
+    "@langchain/core": "1.2.18",
+    "@langchain/langgraph": "1.4.17",
+    "@langchain/langgraph-checkpoint": "1.1.5",
+    "@langchain/openai": "1.5.13",
+    "langchain": "1.5.12"
+  },
   "scripts": {
-    "dev:server": "npm run dev --workspace server",
+    "dev:server": "uv run --project deep_agent --locked python -m deep_agent",
+    "test:deep-agent": "uv run --project deep_agent --locked python -m unittest deep_agent.test_backend && node --test deep_agent/gateway.test.mjs",
     "dev:web": "npm run dev --workspace web",
-    "build": "npm run build --workspace server && npm run build --workspace web",
-    "check": "npm run check --workspace server && npm run typecheck --workspace web"
+    "build": "uv sync --project deep_agent --locked && npm run build --workspace web",
+    "build:windows": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File deploy/build-windows.ps1",
+    "check": "uv run --project deep_agent --locked python -m unittest deep_agent.test_backend && npm run typecheck --workspace web"
   }
 }

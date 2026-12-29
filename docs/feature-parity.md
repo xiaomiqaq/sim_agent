@@ -1,27 +1,35 @@
-# Feature parity and migration checklist
+# 旧版功能迁移对照表
 
-Status key: `pending` means not yet implemented in this workspace. The legacy DSH implementation is the reference for behavior.
+本表保留旧版入口和迁移出处。按编号查看[需求与验收条件](requirements.md)及[当前功能状态](features.md)。旧版组件仅供比对，运行时无需加载 DSH。阶段安排见[迁移计划](migration-plan.md)。
 
-| Area | Required behavior | Reference | New project status |
-|---|---|---|---|
-| Runtime | No DSH dependency; B4.run Agent runtime; separate web workbench | `dsh_plugin/afsim-planner-dsh` and `b4run-playground` | TypeScript B4 + Next scaffolded; Windows full chat not verified |
-| Sessions/projects | Isolated project per conversation; restore project, stage, artifacts and status after refresh; fork-safe IDs | `project-api.js`, `project-store.js`, `project-session.js` | B4 checkpoint/workspace snapshot and browser-local project switcher implemented; importing all server threads pending |
-| Initial situation | Natural-language and structured scenario input; template prompts; generate/update scenario; preview; entity list; map rendering | DSH Client and scenario generator | B4 tool, versioned TypeScript generator and offline map scaffolded; template picker/settings pending |
-| Scenario generation | Preserve models.xml/TrackLines template behavior, validation, warnings, file inventory and output isolation | `afsim-scenario-skill/scripts/generate_scenario_project.py` | TypeScript generator started; parity and AFSIM validation pending |
-| Mission plan | Capture intent, constraints, tasks; save versioned `plan.json`, `plan.md`, `meta.json`; display summary | DSH `afsim_save_plan` and project API | B4 tool writes versioned workspace artifacts; plan view displays intent, constraints and tasks; end-to-end verification pending |
-| Generate from plan | Convert plan to scenario; optional blue-force KB selection; generate WSF inputs | IMPL2 K2 / existing tool | pending |
-| Simulation | Run configured `scenario_check`/`mission`; timeout/cancel; progress/errors; retain stdout/stderr, exit code, duration, version and input hash | IMPL2 K3 / `generate_wsf_scenario.py` | Node runner/approval tool scaffolded; WSF generation and verification pending |
-| Analysis | Parse run outputs; summarize events/platforms; assess objectives from plan; source each result to run artifacts | `parse_run_output.py`, `afsim_analyze_objectives` | Basic TypeScript event parser/objective tool; analysis view has per-round plan/result/failure cards and event/objective summaries; platform attribution and source evidence pending |
-| Iterations | Preserve every run; strategy note; round number; before/after metrics and objective status; rerun action | SQLite `iterations` and current UI | New rounds persist plan snapshots, strategy, result summary, failure reason and objectives; per-round cards implemented; before/after comparison and rerun action pending. Legacy rounds may lack plan snapshots. |
-| Blue-force KB | Search/add/list/delete entries; optional location/type filters; feed scenario generation | SQLite `kb_blue_force`, K5 | Owner-scoped TypeScript add/search tools started; delete/UI pending |
-| Chat activities | Stream assistant text, progress/tool cards, errors, cancellation and approval states | DSH eventSource UI; B4 AG-UI activity model | pending |
-| MCP | Configurable endpoint/status; expose allowlisted tools to Agent without hard-coded credentials | DSH native MCP configuration | pending; decide B4-side adapter/server design |
-| Model settings | Configurable compatible provider/model/key; key stored server-side; connection check and clear errors | DSH model settings | pending |
-| Map | MapLibre; offline schematic default; optional PMTiles/style/XYZ; scene entities, tracks, areas, selection and fit bounds | existing DSH MapLibre Client | pending |
-| Safety | Constrain output paths; immutable versions; project ownership; no arbitrary shell/path execution; no sensitive data committed | AGENTS.md/core-beliefs | Thread/principal-scoped paths and run approval scaffolded; full security review pending |
+| 旧版范围 | 参考入口 | 对应功能 |
+| --- | --- | --- |
+| 运行时与会话 | `dsh_plugin/afsim-planner-dsh`、`b4run-playground`、`project-api.js`、`project-store.js`、`project-session.js` | [R01–R03](features.md#工程与对话)、[R15](features.md#扩展功能) |
+| 原 B4.run 后端 | `server/src` 和 B4 0.15.8 SQLite → [Python 独立服务](../deep_agent/README.md)，保留前端 AG-UI、活动卡和审批协议 | [R19](features.md#数据与部署) |
+| 对话与活动 | DSH eventSource UI、B4 AG-UI activity | [R03](features.md#工程与对话) |
+| 初始态势、模板与地图 | DSH Client、MapLibre、`generate_scenario_project.py`、`models.xml`、`TrackLines` | [R04–R05](features.md#五步工作流)、[R15](features.md#扩展功能) |
+| 规划与版本转换 | `afsim_save_plan`、project API、IMPL2 K2 | [R06](features.md#五步工作流)、[R16](features.md#扩展功能) |
+| 运行与审计 | IMPL2 K3、`generate_wsf_scenario.py` | [R07](features.md#五步工作流)、[R11](features.md#数据与部署) |
+| 分析与迭代 | `parse_run_output.py`、`afsim_analyze_objectives`、SQLite `iterations` | [R08–R09](features.md#五步工作流) |
+| 数据隔离、恢复与交付 | AGENTS.md、工作区与会话存储、离线部署脚本 | [R10–R13](features.md#数据与部署) |
+| 私有知识库 | SQLite `kb_blue_force`、K5 | [R17](features.md#扩展功能) |
+| 模型设置和 MCP | DSH 模型设置与原生 MCP 配置 | [R14](features.md#数据与部署)、[R18](features.md#扩展功能) |
 
-## Source reuse
+## 历史变更与参考材料
+
+R04 的新工程由 [afsim-agent](afsim-agent.md) 直接写入 WSF 文件并保存版本。原 XML 工具已从 B4 注册目录移除，仅保留回归测试夹具。结构化预览和历史版本读取仍可用。
 
 2026-11-17: Added explicit historical-error marking on checkpoint replay and native v2 provider error handling. Refreshing a conversation retains past failed turns without re-reporting them as current failures; new run/connection failures remain visible. Regression checks: `node --experimental-strip-types --test test/replay-errors.test.mjs`.
 
-Copied into `vendor/afsim-scenario-skill/`: original scenario generator, WSF generator, run-output parser, reference docs, demo input and the `测试223` template. The template is copied into the B4 workspace; the Python scripts are retained as behavior references only. Changes to the TypeScript ports must preserve the source behavior and be tracked in this checklist.
+2026-12-08: Added a pinned-runtime compatibility regression for GLM
+reasoning-first OpenAI-compatible streams and made simulation selection
+explicit through path-free `scenarioId` values. Regression checks:
+`node --import tsx --test test/b4-provider-message-compat.test.mjs test/afsim-route-validation.test.mjs test/scenario-generation.test.mjs`.
+
+2026-12-08: Added structured route waypoints, exact `targetArea` selection,
+weapon-independent platform classification and a read-only `previewScenario`
+tool. Scenario previews now exercise the same renderer without creating a
+version, exporting files or replacing the current project scene. Regression
+coverage is in `test/scenario-generation.test.mjs`.
+
+Copied into `vendor/afsim-scenario-skill/`: the original generators, run-output parser, reference docs, demo input and the `测试223` planning-scene XML template. The planning template is copied into the B4 workspace. The runtime generates AFSIM input separately as a WSF project. The Python scripts are retained as behavior references. Track source mappings here and implementation status in [the feature document](features.md).

@@ -154,11 +154,14 @@ class Project:
             old = (data.get("scenarioPath") or "").split("/")[-1]
             data["scenarioId"] = old if ID.fullmatch(old) else None
         if ref := data.get("sceneRef"):
-            if ref != data["scenarioId"]:
-                raise ValueError("当前场景与元数据版本不匹配")
             data["scene"] = self.scene_view(ref)
         if (pinned := data.get("planSceneRef")) and pinned != data.get("sceneRef"):
             data["planScene"] = self.scene_view(pinned)
+        if (before := data.get("initialSceneRef")) and before != data.get("sceneRef"):
+            try:
+                data["initialScene"] = self.scene_view(before)
+            except ValueError:
+                pass
         return data
 
     def snapshot(self):
@@ -166,6 +169,10 @@ class Project:
             projectId=self.thread,
             title="AFSIM 工程",
             stage="generate",
+            missionGoal="",
+            successCriteria=[],
+            currentRound=0,
+            currentStrategy="",
             scene=None,
             plan=None,
             scenarioId=None,
@@ -181,7 +188,8 @@ class Project:
         previous = self.read() or {}
         record = {**data, "updatedAt": now()}
         record.pop("planScene", None)
-        revision = data.get("scenarioId")
+        record.pop("initialScene", None)
+        revision = data.get("sceneRef") or data.get("scenarioId")
         if revision and data.get("scene") is not None:
             path = self.file("metadata", validate_id(revision) + ".json")
             if not path.exists():
@@ -191,6 +199,8 @@ class Project:
             if view != {"platforms": [], "areas": [], **data["scene"]}:
                 raise ValueError("已有场景版本不可改写，请另存新版本")
             record.update(sceneRef=revision, scene=view)
+            if not previous.get("initialSceneRef") and not record.get("initialSceneRef"):
+                record["initialSceneRef"] = revision
         else:
             record.pop("sceneRef", None)
         if pin_scene and data.get("planPath"):

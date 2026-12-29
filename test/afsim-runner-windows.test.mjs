@@ -22,11 +22,13 @@ test("toWindowsPath translates /mnt drive paths only", () => {
 
 test("resolveWindowsStaging prefers AFSIM_WINDOWS_RUN_DIR then the executable drive", () => {
   const saved = process.env.AFSIM_WINDOWS_RUN_DIR
+  const configuredStage = process.platform === "win32" ? "D:\\stage dir" : "/mnt/d/stage dir"
+  const defaultStage = process.platform === "win32" ? "C:\\b4run-afsim-runs" : "/mnt/c/b4run-afsim-runs"
   try {
     process.env.AFSIM_WINDOWS_RUN_DIR = "/mnt/d/stage dir"
-    assert.equal(resolveWindowsStaging("/mnt/c/bin/mission.exe"), "/mnt/d/stage dir")
+    assert.equal(resolveWindowsStaging("/mnt/c/bin/mission.exe"), configuredStage)
     delete process.env.AFSIM_WINDOWS_RUN_DIR
-    assert.equal(resolveWindowsStaging("/mnt/c/bin/mission.exe"), "/mnt/c/b4run-afsim-runs")
+    assert.equal(resolveWindowsStaging("/mnt/c/bin/mission.exe"), defaultStage)
     assert.throws(() => resolveWindowsStaging("/opt/mission.exe"), /AFSIM_WINDOWS_RUN_DIR/)
     process.env.AFSIM_WINDOWS_RUN_DIR = "/home/z/stage"
     assert.throws(() => resolveWindowsStaging("/mnt/c/bin/mission.exe"), /AFSIM_WINDOWS_RUN_DIR/)
@@ -51,9 +53,9 @@ async function probeStagingRoot() {
   return null
 }
 
-test("runs a Windows executable through WSL interop with translated paths", async (t) => {
+test("runs a Windows executable with translated paths when interop is available", async (t) => {
   const stagingRoot = await probeStagingRoot()
-  if (!stagingRoot) return t.skip("no writable Windows-visible staging directory (WSL interop unavailable)")
+  if (!stagingRoot) return t.skip("no writable Windows-visible staging directory")
 
   const previousCwd = process.cwd()
   const savedEnv = {}
@@ -80,6 +82,7 @@ test("runs a Windows executable through WSL interop with translated paths", asyn
     scene: { platforms: [{ name: "观测站", side: "red", lat: 30, lon: 122, alt_m: 0, speed: 0, stationary: true }] },
     plan: null,
     scenarioPath: `${base}/scenarios/v1`,
+    scenarioId: "v1",
     planPath: null,
     runs: [],
     iterations: [],
@@ -92,9 +95,10 @@ test("runs a Windows executable through WSL interop with translated paths", asyn
     delete process.env.AFSIM_SCENARIO_CHECK_EXE
     delete process.env.AFSIM_SCENARIO_OUTPUT_DIR
     await fs.writeFile(`${base}/project.json`, JSON.stringify(project, null, 2) + "\n")
+    await fs.writeFile(`${base}/scenarios/v1/afsim-scene.json`, JSON.stringify(project.scene, null, 2) + "\n")
     const ctx = { threadId: "winrun-interop", principal: { id: "synthetic" }, fs, signal: new AbortController().signal }
 
-    const { result } = await executeScenario(ctx, {})
+    const { result } = await executeScenario(ctx, { scenarioId: "v1" })
     assert.ok(["succeeded", "failed"].includes(result.status), `unexpected status ${result.status}`)
 
     const runsDir = resolve(`${base}/scenarios/v1/runs`)
@@ -102,6 +106,7 @@ test("runs a Windows executable through WSL interop with translated paths", asyn
     const runDir = path.join(runsDir, runName)
     const manifest = JSON.parse(await readFile(path.join(runDir, "manifest.json"), "utf8"))
     assert.equal(manifest.execDir, path.join(stagingRoot, base, "scenarios/v1/runs", runName))
+    assert.equal(manifest.scenarioId, "v1")
     assert.match(manifest.command[2], /^[A-Z]:\\/, "mission argument must be a Windows drive path")
     assert.equal(manifest.command[2], toWindowsPath(path.join(manifest.execDir, "scenario.txt")))
 

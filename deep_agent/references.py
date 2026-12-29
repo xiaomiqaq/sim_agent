@@ -104,6 +104,98 @@ def search(base: Path, source: Source, query: str):
     return {"available": bool(roots), "source": source, "hits": hits}
 
 
+def _safe_subpath(rel: str) -> list[str]:
+    clean = rel.strip().replace("\\", "/").strip("/")
+    if not clean:
+        return []
+    parts = clean.split("/")
+    for part in parts:
+        if part in ("", ".", "..") or any(c in part for c in ":\x00\r\n") or part.startswith("."):
+            raise ValueError("资料相对路径无效")
+    return parts
+
+
+def list_entries(base: Path, source: Source, subdir: str = "", pattern: str = "", limit: int = 40):
+    """List subdirectories and text files inside local AFSIM docs or demos."""
+    limit = max(1, min(int(limit), 100))
+    roots = list(_sources(base, source))
+    if not roots:
+        return {"available": False, "source": source, "entries": []}
+    parts = _safe_subpath(subdir)
+    needle = pattern.strip().casefold()
+    entries = []
+    for root in roots:
+        target = root
+        rel_root = root.relative_to(base).parts
+        # Allow callers to pass either path relative to source root or relative to base
+        effective_parts = parts[len(rel_root) :] if parts[: len(rel_root)] == list(rel_root) else parts
+        valid = True
+        for part in effective_parts:
+            target = target / part
+            if not _plain(target) or not target.is_dir():
+                valid = False
+                break
+        if not valid:
+            continue
+        with os.scandir(target) as it:
+            for item in sorted(it, key=lambda e: (not e.is_dir(follow_symlinks=False), e.name.lower())):
+                if item.name.startswith(".") or item.is_symlink() or item.is_junction():
+                    continue
+                is_dir = item.is_dir(follow_symlinks=False)
+                if is_dir and item.name.lower() in {"output", "logs", "runs", "build", "_static", "_images"}:
+                    continue
+                if not is_dir and not item.name.lower().endswith((".txt", ".rst", ".md", ".wsf", ".inc")):
+                    continue
+                rel = Path(item.path).relative_to(base).as_posix()
+                if needle and needle not in rel.casefold():
+                    continue
+                entries.append({"path": rel, "kind": "dir" if is_dir else "file"})
+                if len(entries) >= limit:
+                    return {"available": True, "source": source, "entries": entries, "truncated": True}
+    return {"available": True, "source": source, "entries": entries, "truncated": False}
+
+
+def read_excerpt(base: Path, source: Source, rel_path: str, start_line: int = 1, max_lines: int = 120):
+    """Read a bounded line slice from one local AFSIM doc or demo file."""
+    parts = _safe_subpath(rel_path)
+    if not parts:
+        raise ValueError("请提供具体的资料文件相对路径")
+    start_line = max(1, int(start_line))
+    max_lines = max(1, min(int(max_lines), 200))
+    roots = list(_sources(base, source))
+    if not roots:
+        return {"available": False, "source": source, "error": "本地资料目录不存在"}
+    for root in roots:
+        rel_root = list(root.relative_to(base).parts)
+        effective_parts = parts[len(rel_root) :] if parts[: len(rel_root)] == rel_root else parts
+        candidate = root.joinpath(*effective_parts)
+        if not candidate.name.lower().endswith((".txt", ".rst", ".md", ".wsf", ".inc")):
+            raise ValueError("仅支持读取文本资料文件")
+        try:
+            candidate.relative_to(root)
+        except ValueError:
+            continue
+        if not candidate.exists():
+            continue
+        content = _read(root, candidate)
+        if not content:
+            raise ValueError("无法读取该资料文件（可能过大或非 UTF-8 文本）")
+        lines = content.splitlines()
+        total = len(lines)
+        end_line = min(total, start_line + max_lines - 1)
+        snippet = "\n".join(f"{idx}: {lines[idx - 1][:240]}" for idx in range(start_line, end_line + 1))
+        return {
+            "available": True,
+            "source": source,
+            "path": candidate.relative_to(base).as_posix(),
+            "totalLines": total,
+            "startLine": start_line,
+            "endLine": end_line,
+            "content": snippet,
+        }
+    raise ValueError("未找到指定的资料文件")
+
+
 if __name__ == "__main__":
     import argparse
 

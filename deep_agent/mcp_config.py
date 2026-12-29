@@ -1,4 +1,4 @@
-"""Local-only workbench overrides for the existing sampling planner."""
+"""Local-only workbench overrides for planning and sampling MCP connections."""
 
 import base64
 import ipaddress
@@ -44,7 +44,7 @@ class Draft(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
     mode: Literal["demo", "http", "off"]
     url: str = Field(default="", max_length=2048)
-    tool: str = Field(default="plan_sampling", max_length=128)
+    tool: str = Field(default="", max_length=128)
     token: str = Field(default="", max_length=4096, repr=False)
     clearToken: bool = False
 
@@ -77,7 +77,7 @@ def current(settings):
         return dict(
             mode=settings.get("AFSIM_MCP_MODE", "demo"),
             url=url,
-            tool=settings.get("AFSIM_MCP_TOOL", "plan_sampling"),
+            tool=settings.get("AFSIM_MCP_TOOL", "plan_project"),
             secret="env" if url and settings.get("AFSIM_MCP_TOKEN") else "",
             source="env",
         )
@@ -103,9 +103,10 @@ def public(config):
 def prepare(settings, draft):
     previous = current(settings)
     if draft.mode != "http":
-        return {**previous, "mode": draft.mode, "source": "web"}
+        tool = "plan_project" if draft.mode == "demo" else previous["tool"]
+        return {**previous, "mode": draft.mode, "tool": tool, "source": "web"}
     endpoint(draft.url)
-    if not re.fullmatch(r"[a-zA-Z0-9_.-]{1,128}", draft.tool):
+    if draft.tool and not re.fullmatch(r"[a-zA-Z0-9_.-]{1,128}", draft.tool):
         raise ValueError("工具名只能包含英文字母、数字、点、连字符或下划线")
     if draft.token and (draft.clearToken or not re.fullmatch(r"[!-~]+", draft.token)):
         raise ValueError("请检查令牌，不能包含空格或控制字符")
@@ -141,13 +142,14 @@ def effective(settings, config=None):
             "AFSIM_MCP_MODE": config["mode"],
             "AFSIM_MCP_URL": config["url"],
             "AFSIM_MCP_TOOL": config["tool"],
+            "AFSIM_MCP_SAMPLING_TOOL": settings.get("AFSIM_MCP_SAMPLING_TOOL", "plan_sampling"),
             "AFSIM_MCP_TOKEN": token,
         },
     )
 
 
 def settings_router(settings):
-    from .planner_mcp import query
+    from .planner_mcp import discover_planner
 
     router = APIRouter()
 
@@ -178,8 +180,8 @@ def settings_router(settings):
                 return reply({"error": "请检查 MCP 模式、工具名和输入长度"}, 400)
             config = prepare(settings, draft)
             if request.method == "POST":
-                result = await query(settings, config=config)
-                return reply(result, 200 if result["ok"] else 422)
+                result = await discover_planner(settings, config=config)
+                return reply(result)
             write_json(config_path(settings), config)
             return reply(public(config))
         except ValueError as exc:

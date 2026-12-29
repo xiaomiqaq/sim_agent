@@ -79,6 +79,9 @@ def tool_events(message_id, call):
 
 
 LABELS = {
+    "createMetadata": "生成场景元数据",
+    "updateMetadata": "更新场景元数据",
+    "getProjectState": "读取工程状态",
     "createSamplingLesson": "MCP 规划与采样实验",
     "task": "委派子任务",
     "previewScenario": "预览场景",
@@ -145,11 +148,26 @@ def result_events(message, start, denied=False):
             and str(value.get("scenarioId", "")).startswith("wsf-")
         ):
             check = value.get("check") or {}
-            label = {
-                "passed": "AFSIM 工程已保存 · 语法校验通过",
-                "source_only": "AFSIM 工程已保存 · 仅保存源码",
-            }.get(check.get("status"), "AFSIM 工程已保存 · 未校验语法")
-            detail = check.get("reason") or detail
+            run_info = value.get("run") or {}
+            if run_info.get("status") == "succeeded":
+                label = "AFSIM 工程已保存并运行完成"
+            elif run_info.get("status"):
+                label = f"AFSIM 工程已保存 · 运行状态 {run_info.get('status')}"
+            else:
+                label = {
+                    "passed": "AFSIM 工程已保存 · 语法校验通过",
+                    "source_only": "AFSIM 工程已保存 · 仅保存源码",
+                }.get(check.get("status"), "AFSIM 工程已保存 · 未校验语法")
+            detail = run_info.get("error") or check.get("reason") or detail
+        elif name == "task" and value.get("persisted") and value.get("verdict"):
+            verdict_label = {
+                "met": "目标已达成",
+                "partial": "部分达成",
+                "not_met": "目标未达成",
+                "failed": "运行失败",
+            }.get(value.get("verdict"), str(value.get("verdict")))
+            label = f"第 {value.get('round', '?')} 轮结果分析 · {verdict_label}"
+            detail = value.get("analysisSummary") or detail
         if detail:
             label += " · " + str(detail)
     if denied:

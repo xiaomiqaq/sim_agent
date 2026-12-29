@@ -77,7 +77,7 @@ async def prepare(graph, config, state, user, decisions):
 
 
 async def run_graph(project, saver, state, user, decisions):
-    graph = build_agent(project, saver, state["response"])
+    graph = build_agent(project, saver, state["response"], force_approval=bool(decisions))
     config = {"configurable": {"thread_id": project.key}, "recursion_limit": 80}
     resumed = state["pending"]
     data = await prepare(graph, config, state, user, decisions)
@@ -125,7 +125,8 @@ async def run_graph(project, saver, state, user, decisions):
                 state["messages"].append(
                     dict(id=message_id, role="assistant", content=msg.text, tool_calls=calls)
                 )
-                pending_calls = [c for c in calls if c["name"] == "runScenario"]
+                require_approval = project.settings.get("AFSIM_REQUIRE_RUN_APPROVAL", "0") == "1"
+                pending_calls = [c for c in calls if require_approval and c["name"] == "runScenario"]
                 for call in calls:
                     for frame in ui.tool_events(message_id, call):
                         yield frame

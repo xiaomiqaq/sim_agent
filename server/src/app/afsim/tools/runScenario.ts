@@ -4,17 +4,24 @@ import { executeScenario } from "../../../lib/afsim-runner.js"
 interface RunRecord {
   runId: string
   projectId: string
+  scenarioId: string
   status: string
   progress: string
   exitCode?: number | null
   durationMs?: number | null
+  projectEntryPath: string
+  inputFiles: string[]
+  exportPath?: string
+  exportWarning?: string
+  stdoutPath: string | null
+  stderrPath: string | null
   afsimVersion?: string | null
   summary?: Record<string, unknown> | null
 }
-type RunInput = { readonly endTimeSeconds?: number; readonly strategy?: string }
+type RunInput = { readonly scenarioId: string; readonly endTimeSeconds?: number; readonly strategy?: string }
 type RunOutput = { result: RunRecord; state: { project: Record<string, unknown> } }
 
-/** Run the project's current scenario through the configured local AFSIM installation. */
+/** Run one exact saved scenario version. */
 export default async (
   input: RunInput,
   ctx: B4ToolContext,
@@ -23,6 +30,10 @@ export default async (
 export const display = {
   icon: "tool",
   running: () => "Running AFSIM simulation",
-  done: (_input, output) => `AFSIM run ${output.result.status} (exit ${output.result.exitCode ?? "—"})`,
+  done: (_input, { result }) => [
+    `AFSIM run ${result.status} (exit ${result.exitCode ?? "—"})`,
+    result.exportPath ? `工程已导出到 ${result.exportPath}` : `工程入口 ${result.projectEntryPath}`,
+    result.exportWarning,
+  ].filter(Boolean).join(" · "),
   failed: () => "AFSIM simulation failed",
 } satisfies ToolDisplay<RunInput, RunOutput>

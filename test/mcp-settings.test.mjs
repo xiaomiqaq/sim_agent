@@ -57,7 +57,7 @@ test("workbench proxy tests, persists and restores a local MCP connection", {tim
   assert.equal(saved.status,200)
   assert.equal(saved.data.hasToken, Boolean(draft.token))
   assert.doesNotMatch(JSON.stringify(saved), /synthetic-token/)
-  assert.equal((await request("POST", {mode:"demo"})).data.tool, "plan_sampling")
+  assert.equal((await request("POST", {mode:"demo"})).data.tool, "plan_project")
   assert.deepEqual((await request("GET")).data,saved.data)
   assert.equal((await request("PUT", {mode:"off"})).data.mode,"off")
   assert.equal((await request("GET")).data.mode,"off")

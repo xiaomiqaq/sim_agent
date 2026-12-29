@@ -82,18 +82,37 @@ def check_tree(files):
         raise ValueError("入口未引用 " + ", ".join(unused))
 
 
-# Writing source never grants permission to execute arbitrary WSF or load host files.
-# Only the bounded clock/station syntax below is eligible for the existing local runner.
-_SAFE = re.compile(
-    r"(?:include(?:_once)? [\w./-]+|random_seed [0-9]{1,8}|"
-    r"platform_type \w+ WSF_PLATFORM|platform \w+ \w+|side white|"
-    r"position [0-9:.]+[nNsS] [0-9:.]+[eEwW](?: altitude [0-9.]+ m msl)?|"
-    r"processor \w+ WSF_SCRIPT_PROCESSOR|update_interval [1-9][0-9]{0,4} sec|"
-    r"on_initialize|on_update|end_(?:on_initialize|on_update|processor|platform_type|platform)|"
-    r'\bwrite(?:ln)?\("(?:[\w .,:-]{0,160})"(?:, ?TIME_NOW)?\);|'
-    r"if \(TIME_NOW > 0 && TIME_NOW < [0-9]+\)|[{}]|"
-    r"event_output|file events\.evt|enable all|end_event_output)"
+# Writing source must never allow host path traversal, external include directories,
+# or host OS/file access inside WSF scripts. Legitimate WSF platform/mover/sensor/weapon/
+# WSF_SCRIPT_PROCESSOR definitions remain eligible for local scenario_check.exe & mission.exe.
+_FORBIDDEN = (
+    (re.compile(r"(?i)(?:^|\s)file_path\b"), "不允许使用 file_path 指向外部搜索目录"),
+    (re.compile(r"(?i)\b(?:FileIO|System)\b"), "不允许在 WSF 脚本中调用宿主机文件系统或系统命令"),
+    (
+        re.compile(r"(?<![A-Za-z0-9_])(?:[A-Za-z]:[\\/]|\\\\|\.\.[\\/])"),
+        "不允许在 WSF 源码中引用工程外的绝对路径或上级目录",
+    ),
 )
+_END_TIME = re.compile(
+    r"(?i)^end_time\s+([0-9]+(?:\.[0-9]+)?)\s*(sec|secs|second|seconds|s|min|mins|minute|minutes|m|hr|hrs|hour|hours|h)\b"
+)
+_TIME_SCALE = {
+    "s": 1,
+    "sec": 1,
+    "secs": 1,
+    "second": 1,
+    "seconds": 1,
+    "m": 60,
+    "min": 60,
+    "mins": 60,
+    "minute": 60,
+    "minutes": 60,
+    "h": 3600,
+    "hr": 3600,
+    "hrs": 3600,
+    "hour": 3600,
+    "hours": 3600,
+}
 
 
 def eligibility(files):
@@ -102,16 +121,21 @@ def eligibility(files):
         if name.lower().endswith(".md"):
             continue
         for i, raw in enumerate(text.splitlines(), 1):
-            line = raw.strip(" \t")
-            if not line or line.startswith("#"):
+            # Strip # and // comments for directive inspection
+            line = raw.split("#", 1)[0].split("//", 1)[0].strip(" \t")
+            if not line:
                 continue
-            end = re.fullmatch(r"end_time ([1-9][0-9]{0,4}) sec", line)
+            for pattern, message in _FORBIDDEN:
+                if pattern.search(line):
+                    return None, f"{name} 第 {i} 行：{message}，仅保存源码"
+            end = _END_TIME.match(line)
             if end:
-                seconds.append(int(end[1]))
-            elif not _SAFE.fullmatch(line):
-                return None, f"{name} 第 {i} 行超出本机受控校验范围，仅保存源码"
-    if len(seconds) != 1 or seconds[0] > 86400:
-        return None, "本机校验要求一条 end_time N sec，时长不超过 86400 秒"
+                value = float(end[1]) * _TIME_SCALE[end[2].lower()]
+                if value <= 0 or value > 86400:
+                    return None, f"{name} 第 {i} 行 end_time 超出 1 至 86400 秒限制，仅保存源码"
+                seconds.append(int(round(value)))
+    if len(seconds) != 1:
+        return None, "本机校验与运行要求且仅允许一条 end_time 声明（1 至 86400 秒），仅保存源码"
     return seconds[0], None
 
 
@@ -133,7 +157,11 @@ def load_sources(project, ident):
         if not path.is_file() or path.stat().st_nlink != 1 or path.stat().st_size > 128 * 1024:
             raise ValueError("源码文件已缺失或被替换")
         files[name] = path.read_bytes().decode("utf8")
-    expected = project.scene_view(ident)["inputSha256"]
+    scene_path = project.file("scenarios", ident, "afsim-scene.json")
+    try:
+        expected = json.loads(scene_path.read_text("utf8"))["inputSha256"]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise ValueError("缺少场景源码摘要") from exc
     if digest(files) != expected or manifest.get("inputSha256") != expected:
         raise ValueError("源码与保存时的摘要不符，请另存新版本")
     check_tree(files)
@@ -187,7 +215,7 @@ class Draft:
             self.write(name, text)
         return {"ok": True, "files": sorted(self.files)}
 
-    async def publish(self, scene):
+    async def publish(self, summary=""):
         if self.receipt:
             return self.receipt
         files = dict(sorted(self.files.items()))
@@ -206,8 +234,30 @@ class Draft:
         ident = PREFIX + version()
         dest = project.file("scenarios", ident)
         dest.parent.mkdir(exist_ok=True, parents=True)
-        index = dict(files=list(files), inputSha256=digest(files), endTimeSeconds=seconds, check=check)
-        view = {**scene, "source": "afsim-agent", "inputSha256": index["inputSha256"]}
+        index = dict(
+            files=list(files),
+            inputSha256=digest(files),
+            endTimeSeconds=seconds,
+            sceneRef=snapshot["sceneRef"],
+            planPath=snapshot["planPath"],
+            check=check,
+        )
+        if (
+            not snapshot.get("sceneRef")
+            or not snapshot.get("scene")
+            or snapshot.get("planSceneRef") != snapshot.get("sceneRef")
+            or not snapshot.get("planPath")
+        ):
+            raise ValueError("请先基于当前场景元数据完成规划")
+        canonical = snapshot["scene"]
+        view = {
+            **canonical,
+            "source": "afsim-agent",
+            "sceneRef": snapshot["sceneRef"],
+            "planPath": snapshot["planPath"],
+            "authorSummary": summary[:1000],
+            "inputSha256": index["inputSha256"],
+        }
         with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
             stage = Path(tmp) / "source"
             stage.mkdir()
@@ -216,6 +266,6 @@ class Draft:
             write_json(stage / "afsim-scene.json", view)
             stage.rename(dest)
         paths = dict(scenarioId=ident, scenarioPath=project.relative(dest))
-        project.save({**snapshot, **paths, "title": view["title"], "stage": "generate", "scene": view})
+        project.save({**snapshot, **paths, "title": canonical["title"], "stage": "generate"})
         self.receipt = dict(ok=True, persisted=True, **paths, **index, **project.export(dest))
         return self.receipt

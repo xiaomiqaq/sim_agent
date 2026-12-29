@@ -12,6 +12,8 @@ from langchain_core.messages import SystemMessage
 from langchain_openai import ChatOpenAI
 
 from .afsim_agent import author_agent
+from .analysis_agent import analysis_agent
+from .planner_agent import planner_agent
 from .storage import HERE, RESOURCES
 from .study_agent import GUIDANCE, reference_agent
 from .tools import bind_tools
@@ -35,7 +37,7 @@ async def compatible_prompt(request, handler):
     return await handler(request)
 
 
-def build_agent(project, saver, response_format=None):
+def build_agent(project, saver, response_format=None, *, force_approval=False):
     get = project.settings.get
     base = get("OPENAI_BASE_URL")
     key = get("OPENAI_API_KEY", "local" if base else "")
@@ -52,15 +54,20 @@ def build_agent(project, saver, response_format=None):
         model_kwargs={"response_format": response_format} if response_format else {},
     )
     prompt = (RESOURCES / "prompt.md").read_text("utf8")
-    prompt += """
-For a fixed-station sampling lesson, use createSamplingLesson. Its MCP plan and WSF files
-are authoritative. Say whether the transport was demo or HTTP. Distinguish preview, saving,
-syntax checking and execution. A missing checker is not a pass. Never request execution
-when the user asks for generation or syntax checking only.
+    max_rounds = get("AFSIM_MAX_AUTO_ROUNDS", "3")
+    require_approval = force_approval or get("AFSIM_REQUIRE_RUN_APPROVAL", "0") == "1"
+    prompt += f"""
+Automatic iteration limit per user request: up to {max_rounds} consecutive rounds. Once the
+mission goal is met or {max_rounds} rounds in this turn have completed, stop iterating and
+present a clear round-by-round comparison to the user.
 """
     plain = model.model_copy(update={"model_kwargs": {}}) if response_format else model
     references = get("AFSIM_REFERENCE_SEARCH", "1") == "1"
-    subagents = [author_agent(plain, project, HERE if references else None)]
+    subagents = [
+        planner_agent(plain, project),
+        author_agent(plain, project, HERE if references else None),
+        analysis_agent(plain, project),
+    ]
     if references:
         subagents.append(reference_agent(plain, HERE))
         prompt += GUIDANCE
@@ -70,6 +77,8 @@ when the user asks for generation or syntax checking only.
         subagents=subagents,
         tools=bind_tools(project),
         middleware=[TodoListMiddleware(), compatible_prompt],
-        interrupt_on={"runScenario": {"allowed_decisions": ["approve", "reject"]}},
+        interrupt_on={"runScenario": {"allowed_decisions": ["approve", "reject"]}}
+        if require_approval
+        else {},
         checkpointer=saver,
     )

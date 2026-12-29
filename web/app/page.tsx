@@ -2,10 +2,12 @@
 
 import { CopilotChatConfigurationProvider, CopilotKitProvider } from "@copilotkit/react-core/v2"
 import { isHistoricalRunError } from "../lib/replay-errors"
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
+import { ProjectNameDialog } from "./components/ProjectNameDialog"
+import { DeleteProjectDialog } from "./components/DeleteProjectDialog"
 import { AfsimWorkbench } from "./components/AfsimWorkbench"
 
-export type ProjectEntry = { threadId: string; title: string; updatedAt: number }
+export type ProjectEntry = { threadId: string; title: string; updatedAt: number; userNamed?: boolean }
 
 const PROJECTS_KEY = "afsim-planner-projects-v1"
 const ACTIVE_KEY = "afsim-planner-thread-v1"
@@ -26,7 +28,12 @@ function readProjects(): ProjectEntry[] {
 export default function Home() {
   const [threadId, setThreadId] = useState<string>()
   const [projects, setProjects] = useState<ProjectEntry[]>([])
+  const [mobilePane, setMobilePane] = useState<"projects" | "workspace" | "chat">("chat")
+  const [namingProject, setNamingProject] = useState(false)
+  const [deletingProject, setDeletingProject] = useState<ProjectEntry | null>(null)
   const [chatError, setChatError] = useState<string | null>(null)
+
+  const checkedTitles = useRef(new Set<string>())
 
   useEffect(() => {
     const saved = readProjects()
@@ -37,10 +44,13 @@ export default function Home() {
     }
     const active = localStorage.getItem(ACTIVE_KEY)
     if (!active || !next.some((project) => project.threadId === active)) {
-      const first = next[0] ?? { threadId: crypto.randomUUID(), title: "新建工程", updatedAt: Date.now() }
-      if (!next.length) next = [first]
-      localStorage.setItem(ACTIVE_KEY, first.threadId)
-      setThreadId(first.threadId)
+      const first = next[0]
+      if (first) {
+        localStorage.setItem(ACTIVE_KEY, first.threadId)
+        setThreadId(first.threadId)
+      } else {
+        setMobilePane("projects")
+      }
     } else {
       setThreadId(active)
     }
@@ -50,16 +60,19 @@ export default function Home() {
 
   const selectProject = useCallback((id: string) => {
     localStorage.setItem(ACTIVE_KEY, id)
+    setChatError(null)
     setProjects((current) => {
-      const next = current.map((project) => project.threadId === id ? { ...project, updatedAt: Date.now() } : project).sort((a, b) => b.updatedAt - a.updatedAt)
+      const next = current.map((project) => project.threadId === id ? { ...project, updatedAt: Date.now() } : project)
       localStorage.setItem(PROJECTS_KEY, JSON.stringify(next))
       return next
     })
     setThreadId(id)
   }, [])
 
-  const createProject = useCallback(() => {
-    const entry = { threadId: crypto.randomUUID(), title: "新建工程", updatedAt: Date.now() }
+  const createProject = useCallback((name: string) => {
+    const title = name.trim()
+    if (!title) return
+    const entry: ProjectEntry = { threadId: crypto.randomUUID(), title, updatedAt: Date.now(), userNamed: true }
     setProjects((current) => {
       const next = [entry, ...current]
       localStorage.setItem(PROJECTS_KEY, JSON.stringify(next))
@@ -67,15 +80,60 @@ export default function Home() {
     })
     localStorage.setItem(ACTIVE_KEY, entry.threadId)
     setThreadId(entry.threadId)
+    setMobilePane("chat")
+    setNamingProject(false)
+    setChatError(null)
+  }, [])
+
+  const deleteProject = useCallback(async (entry: ProjectEntry, deleteData: boolean) => {
+    if (deleteData) {
+      const response = await fetch(`/api/projects/${encodeURIComponent(entry.threadId)}`, { method: "DELETE" })
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({})) as { error?: string }
+        throw new Error(result.error || "删除数据失败，请重试")
+      }
+    }
+    const current = readProjects()
+    const next = current.filter((project) => project.threadId !== entry.threadId)
+    localStorage.setItem(PROJECTS_KEY, JSON.stringify(next))
+    setProjects(next)
+    checkedTitles.current.delete(entry.threadId)
+    if (localStorage.getItem(ACTIVE_KEY) === entry.threadId) {
+      const replacement = next[0]?.threadId
+      if (replacement) localStorage.setItem(ACTIVE_KEY, replacement)
+      else localStorage.removeItem(ACTIVE_KEY)
+      setThreadId(replacement)
+      setChatError(null)
+      if (!replacement) setMobilePane("projects")
+    }
+    setDeletingProject(null)
   }, [])
 
   const updateProjectTitle = useCallback((id: string, title: string) => {
     setProjects((current) => {
-      const next = current.map((project) => project.threadId === id ? { ...project, title, updatedAt: Date.now() } : project).sort((a, b) => b.updatedAt - a.updatedAt)
+      if (!current.some((project) => project.threadId === id && !project.userNamed && project.title !== title)) return current
+      const next = current.map((project) => project.threadId === id && !project.userNamed ? { ...project, title } : project)
       localStorage.setItem(PROJECTS_KEY, JSON.stringify(next))
       return next
     })
   }, [])
+
+  useEffect(() => {
+    for (const { threadId: id, userNamed } of projects) {
+      if (userNamed || id === threadId || checkedTitles.current.has(id)) continue
+      checkedTitles.current.add(id)
+      void fetch(`/api/projects/${encodeURIComponent(id)}?summary`)
+        .then(async (response) => {
+          if (response.status === 404) {
+            updateProjectTitle(id, "新建工程")
+          } else if (response.ok) {
+            const { title } = await response.json() as { title?: string }
+            updateProjectTitle(id, title || "新建工程")
+          }
+        })
+        .catch(() => checkedTitles.current.delete(id))
+    }
+  }, [projects, threadId, updateProjectTitle])
 
   return (
     <CopilotKitProvider runtimeUrl="/api/copilotkit" useSingleEndpoint={false} defaultThrottleMs={100} enableInspector={false}
@@ -90,12 +148,17 @@ export default function Home() {
         <AfsimWorkbench
           key={threadId}
           threadId={threadId}
+          mobilePane={mobilePane}
+          onMobilePaneChange={setMobilePane}
           projects={projects}
           onSelectProject={selectProject}
-          onCreateProject={createProject}
+          onCreateProject={() => setNamingProject(true)}
+          onDeleteProject={setDeletingProject}
           onUpdateProjectTitle={updateProjectTitle}
         />
       </CopilotChatConfigurationProvider>
+      {deletingProject && <DeleteProjectDialog project={deletingProject} onDelete={deleteProject} onClose={() => setDeletingProject(null)} />}
+      {namingProject && <ProjectNameDialog onCreate={createProject} onClose={() => setNamingProject(false)} />}
     </CopilotKitProvider>
   )
 }

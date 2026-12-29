@@ -19,6 +19,18 @@ class AuthoringTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.project = Project(Settings(self.root, {}), "local", "first")
+        self.project.save(
+            {
+                **self.project.snapshot(),
+                "sceneRef": "meta-authoring",
+                "scene": VIEW,
+                "planSceneRef": "meta-authoring",
+                "planPath": "plans/p-test",
+                "plan": {"title": "学习计划", "tasks": []},
+                "stage": "plan",
+            },
+            pin_scene=True,
+        )
         self.draft = Draft(self.project, self.root)
 
     def test_admin_checker_paths(self):
@@ -32,7 +44,7 @@ class AuthoringTests(unittest.IsolatedAsyncioTestCase):
         d = self.draft
         d.write("scenario.txt", "include_once config/time/main.txt\n")
         d.write("config/time/main.txt", "end_time 7 sec\n")
-        saved = await d.publish(VIEW)
+        saved = await d.publish()
         self.assertEqual(saved["check"]["status"], "not_configured")
         self.assertFalse(self.project.read()["runs"])
         with self.assertRaises(ValueError):
@@ -41,7 +53,7 @@ class AuthoringTests(unittest.IsolatedAsyncioTestCase):
         copy = Draft(self.project, self.root / "clone")
         copy.clone(ident)
         copy.edit("config/time/main.txt", "7 sec", "8 sec")
-        new = await copy.publish(VIEW)
+        new = await copy.publish()
         self.assertNotEqual(new["scenarioId"], ident)
         self.assertEqual(load_sources(self.project, ident)["config/time/main.txt"], "end_time 7 sec\n")
         other = Project(self.project.settings, "other", "first")
@@ -69,8 +81,9 @@ class AuthoringTests(unittest.IsolatedAsyncioTestCase):
         for text in ("include ../external.txt", "include missing.txt", "include_once scenario.txt"):
             self.draft.write("scenario.txt", text)
             with self.assertRaises(ValueError):
-                await self.draft.publish(VIEW)
-        self.assertIsNone(self.project.read())
+                await self.draft.publish()
+        self.assertEqual(self.project.read()["sceneRef"], "meta-authoring")
+        self.assertIsNone(self.project.read()["scenarioId"])
 
     async def test_delegated_tools_serialize_publish_and_edits(self):
         tools = {t.name: t for t in draft_tools(self.draft, None)}
@@ -86,7 +99,7 @@ class AuthoringTests(unittest.IsolatedAsyncioTestCase):
             return {"status": "passed"}
 
         with patch("deep_agent.authoring.check_inputs", checking):
-            save = asyncio.create_task(tools["finish_project"].ainvoke(VIEW))
+            save = asyncio.create_task(tools["finish_project"].ainvoke({"summary": "计时工程"}))
             await asyncio.wait_for(started.wait(), 5)
             delete = asyncio.create_task(tools["remove_file"].ainvoke({"path": "scenario.txt"}))
             await asyncio.sleep(0)
@@ -101,16 +114,80 @@ class AuthoringTests(unittest.IsolatedAsyncioTestCase):
         with patch(
             "deep_agent.authoring.check_inputs", return_value={"status": "failed", "log": "sample"}
         ):
-            self.assertFalse((await self.draft.publish(VIEW))["ok"])
-        self.assertIsNone(self.project.read())
+            self.assertFalse((await self.draft.publish())["ok"])
+        self.assertEqual(self.project.read()["sceneRef"], "meta-authoring")
+        self.assertIsNone(self.project.read()["scenarioId"])
         self.draft.edit("scenario.txt", "3 sec", "4 sec")
-        self.assertTrue((await self.draft.publish(VIEW))["ok"])
+        self.assertTrue((await self.draft.publish())["ok"])
 
     async def test_source_only_never_runs(self):
-        self.draft.write("scenario.txt", "custom_extension\nend_time 5 sec")
-        with patch("deep_agent.authoring.check_inputs") as checker:
-            result = await self.draft.publish(VIEW)
-            checker.assert_not_called()
-        self.assertEqual(result["check"]["status"], "source_only")
-        with self.assertRaisesRegex(ValueError, "仅保存源码"):
-            await simulate(self.project, Run(scenarioId=result["scenarioId"]), lambda message: None)
+        for forbidden in (
+            "file_path C:/external\nend_time 5 sec",
+            "processor p WSF_SCRIPT_PROCESSOR\n on_initialize\n FileIO f = FileIO();\n end_on_initialize\nend_processor\nend_time 5 sec",
+            "include_once config/t.txt\n# comment\nscript_variables\n string p = \"../secret.txt\";\nend_script_variables\nend_time 5 sec",
+        ):
+            draft = Draft(self.project, self.root / f"bad-{abs(hash(forbidden))}")
+            draft.write("scenario.txt", forbidden)
+            if "config/t.txt" in forbidden:
+                draft.write("config/t.txt", "# ok\n")
+            with patch("deep_agent.authoring.check_inputs") as checker:
+                result = await draft.publish()
+                checker.assert_not_called()
+            self.assertEqual(result["check"]["status"], "source_only")
+            self.assertEqual(result["sceneRef"], "meta-authoring")
+            self.assertEqual(self.project.read()["scene"], VIEW)
+            with self.assertRaisesRegex(ValueError, "仅保存源码"):
+                await simulate(self.project, Run(scenarioId=result["scenarioId"]), lambda message: None)
+
+    async def test_tactical_wsf_with_script_processor_is_eligible(self):
+        draft = Draft(self.project, self.root / "tactical")
+        draft.write(
+            "scenario.txt",
+            "include_once platforms/fighter.txt\ninclude_once config/run.txt\n",
+        )
+        draft.write(
+            "platforms/fighter.txt",
+            "\n".join(
+                [
+                    "platform_type BLUE_FIGHTER WSF_PLATFORM",
+                    "   side blue",
+                    "   mover WSF_AIR_MOVER",
+                    "   end_mover",
+                    "   processor tactics WSF_SCRIPT_PROCESSOR",
+                    "      update_interval 5 sec",
+                    "      on_update",
+                    '         writeln("TACTIC_TICK ", TIME_NOW);',
+                    "      end_on_update",
+                    "   end_processor",
+                    "end_platform_type",
+                    "platform blue_1 BLUE_FIGHTER",
+                    "   position 31:00:00n 122:00:00e altitude 8000 m msl",
+                    "end_platform",
+                ]
+            ),
+        )
+        draft.write(
+            "config/run.txt",
+            "event_output\n   file events.evt\n   enable all\nend_event_output\nend_time 10 min\n",
+        )
+        with patch("deep_agent.authoring.check_inputs", return_value={"status": "passed"}) as checker:
+            result = await draft.publish("战术脚本测试")
+            checker.assert_called_once()
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["endTimeSeconds"], 600)
+        self.assertEqual(result["check"]["status"], "passed")
+
+    async def test_publish_requires_plan_for_current_metadata(self):
+        previous = self.project.snapshot()
+        self.project.save(
+            {
+                **previous,
+                "sceneRef": "meta-next",
+                "scene": {**VIEW, "title": "新态势"},
+                "stage": "generate",
+            }
+        )
+        draft = Draft(self.project, self.root / "unplanned")
+        draft.write("scenario.txt", "end_time 5 sec")
+        with self.assertRaisesRegex(ValueError, "基于当前场景元数据完成规划"):
+            await draft.publish()

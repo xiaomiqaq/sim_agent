@@ -3,6 +3,8 @@ type Scene = { title?: string; platforms?: Record<string, unknown>[]; areas?: Re
 export type SceneViews = {
   sceneRef?: string | null
   scene?: Scene | null
+  initialSceneRef?: string | null
+  initialScene?: Scene | null
   planSceneRef?: string | null
   planScene?: Scene | null
 }
