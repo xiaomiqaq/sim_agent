@@ -19,7 +19,7 @@ from .authoring import Draft
 from .coverage import CoverageRequest
 from .module_registry import read_module_entry, render_catalog
 from .scenario import Input
-from .simulation import Run, read_run_log, simulate
+from .simulation import Run, commit_iteration, read_run_log, simulate
 from .skills_loader import list_skill_files as _list_skill_files
 from .skills_loader import read_skill_file as _read_skill_file
 from .storage import dump
@@ -83,7 +83,15 @@ def draft_tools(draft_or_box, librarian, allow_run=True):
     state_box = (
         draft_or_box
         if isinstance(draft_or_box, dict)
-        else {"draft": draft_or_box, "new_draft": None, "receipt": None, "last_run": None, "runs": 0}
+        else {
+            "draft": draft_or_box,
+            "new_draft": None,
+            "receipt": None,
+            "last_run": None,
+            "last_strategy": "",
+            "defer_iteration": False,
+            "runs": 0,
+        }
     )
     gate = asyncio.Lock()
 
@@ -218,10 +226,13 @@ def draft_tools(draft_or_box, librarian, allow_run=True):
             if state_box["runs"] >= 3:
                 raise ValueError("本次工程编写任务已达到最大仿真尝试次数（3 次），请先汇报结果")
             state_box["runs"] += 1
+            if strategy:
+                state_box["last_strategy"] = strategy
             record = await simulate(
                 state_box["draft"].project,
                 Run(scenarioId=scenarioId, strategy=strategy),
                 lambda _label: None,
+                record_iteration=not state_box.get("defer_iteration", False),
             )
             state_box["last_run"] = record
             return record
@@ -294,6 +305,8 @@ def author_agent(model, project, references):
                     "new_draft": make_draft,
                     "receipt": None,
                     "last_run": None,
+                    "last_strategy": "",
+                    "defer_iteration": True,
                     "runs": 0,
                 }
 
@@ -326,6 +339,13 @@ def author_agent(model, project, references):
                 except GraphRecursionError as exc:
                     recursion_error = f"afsim-agent 达到步数上限（{exc}）"
                     result = {"messages": [AIMessage(content=recursion_error)]}
+                if state_box["last_run"] is not None:
+                    commit_iteration(
+                        project,
+                        state_box["last_run"],
+                        strategy=state_box.get("last_strategy", ""),
+                        attempts=state_box["runs"],
+                    )
                 if state_box["receipt"]:
                     receipt = {**state_box["receipt"]}
                     if state_box["last_run"]:

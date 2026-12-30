@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from .analysis_agent import ObjectiveAssessment, SaveAnalysisInput, save_run_analysis
+from .analysis_agent import KeyMetric, ObjectiveAssessment, SaveAnalysisInput, save_run_analysis
 from .simulation import parse_events, read_run_log
 from .storage import Project, Settings
 
@@ -86,6 +86,9 @@ class AnalysisTests(unittest.TestCase):
                 failureReason="高空直飞导致交战距离过远，导弹末端能量不足。",
                 advice="下一轮改用低空侧翼迂回航线并缩短发射距离至 35 km 内。",
                 shouldIterate=True,
+                keyMetrics=[
+                    KeyMetric(label="武器命中", value="0 / 1", target=">= 1 命中", status="not_met"),
+                ],
                 objectives=[
                     ObjectiveAssessment(
                         goal="摧毁红方目标",
@@ -98,7 +101,9 @@ class AnalysisTests(unittest.TestCase):
         )
         self.assertTrue(saved["ok"])
         self.assertTrue(saved["shouldIterate"])
+        self.assertEqual(saved["keyMetrics"][0]["label"], "武器命中")
         stored = self.project.read()["iterations"][0]
         self.assertEqual(stored["verdict"], "not_met")
+        self.assertEqual(stored["keyMetrics"][0]["value"], "0 / 1")
         self.assertIn("迂回", stored["advice"])
         self.assertEqual(stored["objectives"][0]["evidence"], "events.evt:1 WEAPON_MISSED m1 red_1")

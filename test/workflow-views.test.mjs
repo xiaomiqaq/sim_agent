@@ -68,3 +68,52 @@ test("revision page compares the latest two rounds and shows analysis advice", (
   assert.match(html, /正面突防/)
   assert.match(html, /改用迂回/)
 })
+
+test("analysis page collapses technical events and renders mission-specific coverage KPIs", () => {
+  const runs = [
+    {
+      runId: "cov-ok",
+      status: "succeeded",
+      summary: {
+        summary: {
+          totalEvents: 16,
+          detections: 0,
+          weaponHits: 0,
+          weaponEvents: 0,
+          platformsLost: 0,
+          simulationDuration: 900,
+          byType: { PROCESSOR_OPERATIONAL: 2, ROUTER_TURNED_ON: 1 },
+          coverage: {
+            cumulative_coverage: 1.0,
+            time_average_coverage: 0.5873,
+            instantaneous_coverage: 0.1832,
+            first_coverage_time_sec: 0.0,
+            grid_points: 420,
+            sample_count: 901,
+          },
+        },
+        events: [{ time: 0, type: "PROCESSOR_OPERATIONAL", raw: "boot" }],
+      },
+    },
+  ]
+  const longSummary = "第一轮策略成功达标，累计覆盖率达到 100%，远超 70% 目标。" + "冗长日志排查细节说明".repeat(12)
+  const longAdvice = "当前方案已达标，无需继续迭代。" + "额外可选优化长篇说明条目".repeat(10)
+  const iterations = [
+    { runId: "cov-ok", round: 3, planPath: "plans/p1", strategy: "之字形扫描", status: "succeeded", verdict: "met", analysisSummary: longSummary, advice: longAdvice, objectives: [{ goal: "累计覆盖率 >= 70%", status: "met", detail: "100%" }] },
+    { runId: "cov-fail-1", round: 2, planPath: "plans/p1", status: "failed", strategy: "重试2" },
+    { runId: "cov-fail-0", round: 1, planPath: "plans/p1", status: "failed", strategy: "重试1" },
+  ]
+  const html = render("analyze", { project: { missionGoal: "区域累计覆盖率 >= 70%" }, runs, iterations })
+  assert.match(html, /当前目标/)
+  assert.match(html, /区域累计覆盖率 &gt;= 70%/)
+  assert.doesNotMatch(html, /初始目标：/)
+  assert.match(html, /累计区域覆盖率/)
+  assert.match(html, /目标是否达成/)
+  assert.match(html, /查看底层仿真事件与技术明细/)
+  assert.match(html, /查看完整结论、规划与技术信息/)
+  assert.match(html, /1 轮/)
+  assert.doesNotMatch(html, /武器命中 \/ 事件/)
+  assert.doesNotMatch(html, /重试2/)
+  assert.equal(html.match(/冗长日志排查细节说明/g)?.length, 12)
+  assert.equal(html.match(/额外可选优化长篇说明条目/g)?.length, 10)
+})

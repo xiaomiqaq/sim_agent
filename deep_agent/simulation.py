@@ -245,7 +245,51 @@ def extract_error_detail(text: str, limit: int = 1000) -> str:
     return "\n".join(snippets)[:limit]
 
 
-async def simulate(project, request, progress):
+def commit_iteration(
+    project,
+    record,
+    *,
+    strategy="",
+    plan=None,
+    plan_path=None,
+    scene_ref=None,
+    attempts=1,
+):
+    """Record one strategy iteration pointing at the final run of that strategy."""
+    data = project.snapshot()
+    active_plan = plan if plan is not None else data.get("plan")
+    active_plan_path = plan_path if plan_path is not None else record.get("planPath") or data.get("planPath")
+    analysis = record.get("summary") or {}
+    summary = analysis.get("summary") if isinstance(analysis, dict) and isinstance(analysis.get("summary"), dict) else analysis
+    iteration = dict(
+        round=len(data["iterations"]) + 1,
+        strategy=strategy
+        or (active_plan or {}).get("strategy")
+        or (active_plan or {}).get("title")
+        or f"Round {len(data['iterations']) + 1}",
+        plan=active_plan,
+        planPath=active_plan_path,
+        scenarioId=record.get("scenarioId"),
+        sceneRef=scene_ref or data.get("sceneRef"),
+        runId=record["runId"],
+        status=record.get("status"),
+        exitCode=record.get("exitCode"),
+        durationMs=record.get("durationMs"),
+        summary=summary,
+        failureReason=record.get("error"),
+        objectives=[analysis["sampling"]] if isinstance(analysis, dict) and "sampling" in analysis else None,
+        attempts=max(1, int(attempts)),
+        createdAt=record.get("startedAt") or now(),
+    )
+    data["iterations"].insert(0, iteration)
+    data["currentRound"] = iteration["round"]
+    data["currentStrategy"] = iteration["strategy"]
+    data["stage"] = "analyze"
+    project.save(data)
+    return iteration
+
+
+async def simulate(project, request, progress, *, record_iteration=True):
     data = project.snapshot()
     ident = validate_id(request.scenarioId)
     scene = project.file("scenarios", ident, "afsim-scene.json")
@@ -383,31 +427,21 @@ async def simulate(project, request, progress):
     )
     copy_tree(folder, dest)
     record.update(project.export(dest))
-    iteration = dict(
-        round=len(data["iterations"]) + 1,
-        strategy=request.strategy
-        or (plan or {}).get("strategy")
-        or (plan or {}).get("title")
-        or f"Run {len(data['iterations']) + 1}",
-        plan=plan,
-        planPath=plan_path,
-        scenarioId=ident,
-        sceneRef=saved.get("sceneRef") or data.get("sceneRef"),
-        runId=record["runId"],
-        status=status,
-        exitCode=code,
-        durationMs=duration,
-        summary=analysis["summary"],
-        failureReason=error,
-        objectives=[analysis["sampling"]] if "sampling" in analysis else None,
-        createdAt=manifest["startedAt"],
-    )
     data["runs"].insert(0, record)
-    data["iterations"].insert(0, iteration)
-    data["currentRound"] = iteration["round"]
-    data["currentStrategy"] = iteration["strategy"]
-    data["stage"] = "analyze"
-    project.save(data)
+    if record_iteration:
+        project.save(data)
+        commit_iteration(
+            project,
+            record,
+            strategy=request.strategy,
+            plan=plan,
+            plan_path=plan_path,
+            scene_ref=saved.get("sceneRef") or data.get("sceneRef"),
+            attempts=1,
+        )
+    else:
+        data["stage"] = "run"
+        project.save(data)
     if status == "cancelled":
         raise asyncio.CancelledError()
     return record

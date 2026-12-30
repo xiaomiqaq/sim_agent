@@ -14,24 +14,97 @@
 
 .facts {
   display: grid;
-  grid-template-columns: 1fr 0.8fr 1.2fr;
-  padding: 14px 0;
+  grid-template-columns: 1fr 0.72fr 1.28fr;
+  padding: 12px 0;
 }
 
 .facts section { padding: 0 16px; min-width: 0; }
 .facts section + section { border-left: 1px solid var(--line); }
-.facts span { display: block; color: #99acb7; font-size: 11px; margin-bottom: 3px; }
-.facts p { margin: 3px 0 0; color: #bfd0db; white-space: pre-wrap; }
-.facts b { color: #e2ebf1; }
+.facts span { display: block; color: #99acb7; font-size: 11px; margin-bottom: 4px; }
+.facts p { margin: 2px 0 0; color: #c7d6e0; line-height: 1.55; }
+.facts b { color: #e2ebf1; font-size: 13px; }
+
+.stageGoal {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 6px 0 0;
+  color: #e6f0f7;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.stageGoal b {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(125, 211, 168, 0.35);
+  background: rgba(125, 211, 168, 0.12);
+  color: #9ae2be;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.verdict[data-tone="met"] { color: #7dd3a8; }
+.verdict[data-tone="partial"] { color: #f0be74; }
+.verdict[data-tone="not_met"],
+.verdict[data-tone="failed"] { color: #f39a9a; }
+.verdict[data-tone="pending"] { color: #9eb3c4; }
+
+.verdictPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid rgba(158, 179, 196, 0.3);
+  color: #b7c8d4;
+  background: rgba(158, 179, 196, 0.1);
+}
+.verdictPill i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.verdictPill[data-tone="met"] {
+  border-color: rgba(125, 211, 168, 0.4);
+  background: rgba(125, 211, 168, 0.12);
+  color: #7dd3a8;
+}
+.verdictPill[data-tone="partial"] {
+  border-color: rgba(240, 190, 116, 0.4);
+  background: rgba(240, 190, 116, 0.12);
+  color: #f0be74;
+}
+.verdictPill[data-tone="not_met"],
+.verdictPill[data-tone="failed"] {
+  border-color: rgba(243, 154, 154, 0.4);
+  background: rgba(243, 154, 154, 0.12);
+  color: #f39a9a;
+}
+
+.techMeta {
+  margin: 0 0 10px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  background: rgba(10, 20, 30, 0.65);
+  border: 1px solid rgba(110, 155, 195, 0.14);
+  color: #9bb1c1;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
 
 .advice {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  color: #b4c6ce;
+  color: #c2d4df;
   background: #172530;
-  padding: 10px 16px;
+  padding: 9px 16px;
 }
 
 .advice b { color: #8dcced; padding-right: 6px; }

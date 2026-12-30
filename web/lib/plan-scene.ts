@@ -1,4 +1,4 @@
-type Scene = { title?: string; platforms?: Record<string, unknown>[]; areas?: Record<string, unknown>[] }
+type Scene = { title?: string; missionGoal?: string; platforms?: Record<string, unknown>[]; areas?: Record<string, unknown>[] }
 
 export type SceneViews = {
   sceneRef?: string | null

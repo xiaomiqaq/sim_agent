@@ -28,14 +28,28 @@ Workflow:
    observations, weapon engagements, detections, losses, or runtime errors.
 3. Call save_analysis with a clear verdict ("met", "not_met", "partial", or "failed"), concise
    analysisSummary, concrete failureReason (if not fully met), actionable advice for the next
-   strategy iteration, shouldIterate (true if another planning round is needed), and per-objective
-   assessments backed by observed evidence.
+   strategy iteration, shouldIterate (true if another planning round is needed), keyMetrics
+   (2 to 4 mission-specific headline KPIs), and per-objective assessments backed by observed evidence.
 
 Rules:
 - Never fabricate simulation events, hits, detections, or platform outcomes.
 - Distinguish process/script failure (failed) from tactical/strategy failure (not_met / partial).
+- In `objectives`, evaluate ONLY substantive mission/tactical goals from `missionGoal`,
+  `successCriteria`, and the round's tactical intent (typically 1-3 focused goals). NEVER add
+  boilerplate technical checks such as "no syntax/fatal errors", "exitCode == 0", "ran for N seconds",
+  or "output files created" — a completed run already implies valid syntax.
+- In `keyMetrics`, include 2-4 KPIs directly relevant to THIS mission (e.g., for coverage:
+  累计区域覆盖率, 时间平均覆盖率, 首次覆盖时间, 有效网格点; for combat: 目标探测, 武器命中/发射, 己方战损).
+  Do NOT emit irrelevant zero-valued combat metrics on non-combat tasks.
 - If the strategy failed or only partially met goals, give concrete, tactical and parameter-level
   advice so planner-agent can improve the next round.
+- Keep user-facing text concise and scannable:
+  - `analysisSummary`: 1-2 short Chinese sentences (<= 80 characters) stating only the core result
+    and key numbers vs. target. Do NOT dump log line numbers, formatting quirks, or debug steps.
+  - `advice`: 1 short actionable sentence (<= 60 characters). If `verdict == "met"` and
+    `shouldIterate == False`, write `"当前方案已达标，无需继续迭代。"` (or add at most 1 brief
+    optional tip), never a multi-point essay.
+  - `objectives[].detail`: 1 concise sentence comparing the measured value with the target threshold.
 - Only a successful save_analysis receipt means analysis is complete.
 """
 
@@ -47,6 +61,13 @@ class ObjectiveAssessment(Input):
     evidence: str = Field(default="", max_length=500)
 
 
+class KeyMetric(Input):
+    label: str = Field(min_length=1, max_length=60)
+    value: str = Field(min_length=1, max_length=60)
+    target: str = Field(default="", max_length=80)
+    status: Literal["met", "not_met", "info"] = "info"
+
+
 class SaveAnalysisInput(Input):
     runId: str = Field(min_length=1, max_length=100)
     verdict: Literal["met", "not_met", "partial", "failed"]
@@ -54,6 +75,7 @@ class SaveAnalysisInput(Input):
     failureReason: str = Field(default="", max_length=2000)
     advice: str = Field(default="", max_length=2000)
     shouldIterate: bool
+    keyMetrics: list[KeyMetric] = Field(default_factory=list, max_length=6)
     objectives: list[ObjectiveAssessment] = Field(default_factory=list, max_length=30)
 
 
@@ -66,6 +88,7 @@ def save_run_analysis(project, request: SaveAnalysisInput):
     if not item:
         raise ValueError("未找到对应的轮次记录")
     objectives = [obj.model_dump() for obj in request.objectives]
+    key_metrics = [m.model_dump() for m in request.keyMetrics]
     item.update(
         verdict=request.verdict,
         analysisSummary=request.analysisSummary.strip(),
@@ -73,6 +96,7 @@ def save_run_analysis(project, request: SaveAnalysisInput):
         advice=request.advice.strip(),
         shouldIterate=request.shouldIterate,
         objectives=objectives,
+        keyMetrics=key_metrics,
     )
     data["stage"] = "analyze"
     project.save(data)
@@ -88,6 +112,7 @@ def save_run_analysis(project, request: SaveAnalysisInput):
         advice=item["advice"],
         shouldIterate=request.shouldIterate,
         allMet=request.verdict == "met",
+        keyMetrics=key_metrics,
         objectives=objectives,
     )
 

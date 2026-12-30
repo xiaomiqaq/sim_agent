@@ -245,3 +245,45 @@ class CoverageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(cov["sample_count"], 301)
         self.assertTrue(record.get("coveragePath"))
         self.assertTrue(record.get("coverageCsvPath"))
+
+    async def test_deferred_iterations_record_only_one_round_for_internal_retries(self):
+        from .simulation import commit_iteration
+
+        exe = self.root / "mission.exe"
+        exe.touch()
+        self.env["AFSIM_MISSION_EXE"] = str(exe)
+        self.draft.write("scenario.txt", "end_time 60 sec\n")
+        published = await self.call("finish_project")
+        box = {
+            "draft": self.draft,
+            "new_draft": None,
+            "receipt": published,
+            "last_run": None,
+            "last_strategy": "",
+            "defer_iteration": True,
+            "runs": 0,
+        }
+        tools = {t.name: t for t in draft_tools(box, None)}
+        codes = [1, 1, 0]
+
+        async def scripted_run(command, folder, prefix, timeout):
+            code = codes.pop(0)
+            (folder / "stdout.log").write_text("WSF Version: 2.9.0\n", encoding="utf8")
+            return code
+
+        with patch("deep_agent.simulation.execute", scripted_run):
+            await tools["run_simulation"].ainvoke({"scenarioId": published["scenarioId"], "strategy": "s1"})
+            await tools["run_simulation"].ainvoke({"scenarioId": published["scenarioId"], "strategy": "s1"})
+            await tools["run_simulation"].ainvoke({"scenarioId": published["scenarioId"], "strategy": "s1"})
+
+        snap = self.project.snapshot()
+        self.assertEqual(len(snap["runs"]), 3)
+        self.assertEqual(len(snap["iterations"]), 0)
+
+        commit_iteration(self.project, box["last_run"], strategy="s1", attempts=box["runs"])
+        snap_after = self.project.snapshot()
+        self.assertEqual(len(snap_after["runs"]), 3)
+        self.assertEqual(len(snap_after["iterations"]), 1)
+        self.assertEqual(snap_after["iterations"][0]["round"], 1)
+        self.assertEqual(snap_after["iterations"][0]["attempts"], 3)
+        self.assertEqual(snap_after["iterations"][0]["status"], "succeeded")
