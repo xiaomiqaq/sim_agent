@@ -82,6 +82,9 @@ class AuthoringTests(unittest.IsolatedAsyncioTestCase):
             self.draft.write("scenario.txt", text)
             with self.assertRaises(ValueError):
                 await self.draft.publish()
+        self.draft.write("scenario.txt", 'include_once "config/config.txt";\nend_time 5 sec\n')
+        with self.assertRaisesRegex(ValueError, "第 1 行.*分号"):
+            await self.draft.publish()
         self.assertEqual(self.project.read()["sceneRef"], "meta-authoring")
         self.assertIsNone(self.project.read()["scenarioId"])
 
@@ -191,3 +194,90 @@ class AuthoringTests(unittest.IsolatedAsyncioTestCase):
         draft.write("scenario.txt", "end_time 5 sec")
         with self.assertRaisesRegex(ValueError, "基于当前场景元数据完成规划"):
             await draft.publish()
+
+    async def test_metadata_alignment_requires_platforms_routes_and_zones(self):
+        rich_scene = {
+            "title": "对齐测试",
+            "platforms": [
+                {
+                    "name": "blue_1",
+                    "side": "blue",
+                    "archetype": "air",
+                    "lat": 30.0,
+                    "lon": 122.0,
+                    "alt_m": 5000,
+                    "speed": 200,
+                    "stationary": False,
+                    "track": [{"lat": 30.0, "lon": 122.0, "alt_m": 5000}, {"lat": 30.2, "lon": 122.2, "alt_m": 5000}],
+                },
+                {
+                    "name": "red_ship",
+                    "side": "red",
+                    "archetype": "ship",
+                    "lat": 30.35,
+                    "lon": 122.35,
+                    "alt_m": 0,
+                    "speed": 0,
+                    "stationary": True,
+                    "track": [],
+                },
+            ],
+            "areas": [{"name": "巡逻区", "kind": "巡逻区", "shape": "圆形", "size": "半径 25 km"}],
+        }
+        self.project.save(
+            {
+                **self.project.snapshot(),
+                "sceneRef": "meta-aligned",
+                "scene": rich_scene,
+                "planSceneRef": "meta-aligned",
+                "planPath": "plans/p-aligned",
+                "plan": {"title": "对齐计划", "tasks": []},
+                "stage": "plan",
+            },
+            pin_scene=True,
+        )
+        draft = Draft(self.project, self.root / "aligned")
+        draft.write("scenario.txt", "end_time 60 sec\nplatform blue_1 WSF_PLATFORM\nend_platform\n")
+        with patch("deep_agent.authoring.check_inputs") as checker:
+            res = await draft.publish()
+            checker.assert_not_called()
+        self.assertFalse(res["ok"])
+        self.assertIn("red_ship", res["error"])
+        self.assertIn("route", res["error"])
+        self.assertIn("zone", res["error"])
+
+        draft.write(
+            "scenario.txt",
+            "include_once zones/zones.txt\ninclude_once deploy.txt\nend_time 60 sec\n",
+        )
+        draft.write(
+            "zones/zones.txt",
+            "zone patrol_zone\n   circular\n   position 30:21:00n 122:21:00e\n   maximum_radius 25 km\nend_zone\n",
+        )
+        draft.write(
+            "deploy.txt",
+            "\n".join(
+                [
+                    "platform blue_1 WSF_PLATFORM",
+                    "   side blue",
+                    "   route",
+                    "      position 30:00:00n 122:00:00e altitude 5000 m msl",
+                    "         speed 389 kts",
+                    "      position 30:12:00n 122:12:00e altitude 5000 m msl",
+                    "         speed 389 kts",
+                    "   end_route",
+                    "end_platform",
+                    "platform red_ship WSF_PLATFORM",
+                    "   side red",
+                    "   position 30:21:00n 122:21:00e altitude 0 m msl",
+                    "end_platform",
+                ]
+            ),
+        )
+        with patch("deep_agent.authoring.check_inputs", return_value={"status": "passed"}) as checker:
+            ok_res = await draft.publish("对齐通过")
+            checker.assert_called_once()
+        self.assertTrue(ok_res["ok"])
+        self.assertEqual(ok_res["alignment"]["zonesFound"], 1)
+        self.assertEqual(ok_res["alignment"]["routesFound"], 1)
+        self.assertEqual(ok_res["alignment"]["platformsFound"], 2)

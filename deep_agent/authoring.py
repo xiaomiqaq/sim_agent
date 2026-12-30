@@ -63,16 +63,25 @@ def check_tree(files):
             raise ValueError(f"缺少文件或文件为空 {name}")
         visiting.add(name)
         for i, raw in enumerate(files[name].splitlines(), 1):
-            line = raw.split("#", 1)[0].strip()
+            line = raw.split("#", 1)[0].split("//", 1)[0].strip()
             if not re.match(r"include\w*\b", line, re.I):
                 continue
-            match = re.fullmatch(r'include(?:_once)?\s+(?:"([^"]+)"|(\S+))', line, re.I)
+            if line.endswith(";"):
+                raise ValueError(
+                    f"{name} 第 {i} 行 include 语句格式错误：AFSIM 的 include/include_once 行尾不能加分号 ;（原行：{line}）"
+                )
+            match = re.fullmatch(r'include(?:_once)?\s+(?:"([^"]+)"|([^\s";]+))', line, re.I)
             if not match:
-                raise ValueError(f"{name} 第 {i} 行需要工程内的静态 include 路径")
+                raise ValueError(f"{name} 第 {i} 行需要工程内的静态 include 路径（原行：{line}）")
             child = match[1] or match[2]
             if child.lower().endswith(".md"):
-                raise ValueError("说明文件不能作为 WSF 输入")
-            visit(child)
+                raise ValueError(f"{name} 第 {i} 行：说明文件 {child} 不能作为 WSF 输入")
+            try:
+                visit(child)
+            except ValueError as exc:
+                if "第 " in str(exc) and "行" in str(exc):
+                    raise
+                raise ValueError(f"{name} 第 {i} 行引用「{child}」无效：{exc}") from exc
         visiting.remove(name)
         visited.add(name)
 
@@ -137,6 +146,77 @@ def eligibility(files):
     if len(seconds) != 1:
         return None, "本机校验与运行要求且仅允许一条 end_time 声明（1 至 86400 秒），仅保存源码"
     return seconds[0], None
+
+
+_PLATFORM_DECL = re.compile(r"(?i)^platform\s+([A-Za-z0-9_.-]+)\s+[A-Za-z0-9_.-]+(?:\s|$)")
+_ROUTE_DECL = re.compile(r"(?i)^route\s*$")
+_ZONE_DECL = re.compile(r"(?i)^zone\s+([A-Za-z0-9_.-]+)\s*$")
+_ASCII_IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
+
+
+def check_metadata_alignment(files, scene):
+    """Ensure published WSF sources represent all metadata platforms, moving routes, and zones."""
+    declared_platforms = []
+    route_count = 0
+    declared_zones = []
+    for name, text in files.items():
+        if name.lower().endswith(".md"):
+            continue
+        for raw in text.splitlines():
+            line = raw.split("#", 1)[0].split("//", 1)[0].strip()
+            if not line:
+                continue
+            if plat := _PLATFORM_DECL.match(line):
+                declared_platforms.append(plat[1])
+            elif _ROUTE_DECL.match(line):
+                route_count += 1
+            elif zone := _ZONE_DECL.match(line):
+                declared_zones.append(zone[1])
+
+    expected_platforms = scene.get("platforms") or []
+    expected_areas = scene.get("areas") or []
+    moving_expected = sum(
+        1 for p in expected_platforms if not p.get("stationary") and len(p.get("track") or []) >= 2
+    )
+    stats = {
+        "platformsExpected": len(expected_platforms),
+        "platformsFound": len(declared_platforms),
+        "movingExpected": moving_expected,
+        "routesFound": route_count,
+        "areasExpected": len(expected_areas),
+        "zonesFound": len(declared_zones),
+    }
+    issues = []
+
+    if expected_platforms:
+        found_lower = {p.casefold() for p in declared_platforms}
+        missing_named = [
+            p["name"]
+            for p in expected_platforms
+            if isinstance(p.get("name"), str)
+            and _ASCII_IDENT.match(p["name"])
+            and p["name"].casefold() not in found_lower
+        ]
+        if missing_named:
+            issues.append(f"缺少元数据平台声明：{', '.join(missing_named)}")
+        elif len(declared_platforms) < len(expected_platforms):
+            issues.append(
+                f"WSF 平台实例数（{len(declared_platforms)}）少于元数据平台数（{len(expected_platforms)}）"
+            )
+
+    if route_count < moving_expected:
+        issues.append(
+            f"移动平台航线（route 块）数量（{route_count}）少于元数据移动平台数（{moving_expected}），请为移动平台补齐 route ... end_route"
+        )
+
+    if len(declared_zones) < len(expected_areas):
+        area_names = "、".join(str(a.get("name") or "未命名区域") for a in expected_areas)
+        issues.append(
+            f"元数据包含 {len(expected_areas)} 个区域（{area_names}），但 WSF 中仅定义了 {len(declared_zones)} 个 zone；"
+            "请创建 zones/zones.txt（并在 scenario.txt 中 include_once）用标准 AFSIM zone <ascii_name> ... end_zone 补齐全部区域"
+        )
+
+    return stats, ("；".join(issues) if issues else None)
 
 
 def digest(files):
@@ -222,15 +302,27 @@ class Draft:
         check_tree(files)
         seconds, reason = eligibility(files)
         check = {"status": "source_only", "reason": reason}
+        project = self.project
+        snapshot = project.snapshot()
+        if (
+            not snapshot.get("sceneRef")
+            or not snapshot.get("scene")
+            or snapshot.get("planSceneRef") != snapshot.get("sceneRef")
+            or not snapshot.get("planPath")
+        ):
+            raise ValueError("请先基于当前场景元数据完成规划")
+        canonical = snapshot["scene"]
+        alignment = None
         if seconds:
+            alignment, mismatch = check_metadata_alignment(files, canonical)
+            if mismatch:
+                return {"ok": False, "error": f"WSF 与权威 Meta-data 未对齐：{mismatch}", "alignment": alignment}
             with tempfile.TemporaryDirectory(prefix="wsf-check-") as tmp:
                 folder = Path(tmp)
                 write_inputs(folder, files)
                 check = await check_inputs(self.project.settings.get("AFSIM_SCENARIO_CHECK_EXE"), folder)
             if check["status"] == "failed":
                 return {"ok": False, "error": "语法校验失败，请修复草稿", "check": check}
-        project = self.project
-        snapshot = project.snapshot()
         ident = PREFIX + version()
         dest = project.file("scenarios", ident)
         dest.parent.mkdir(exist_ok=True, parents=True)
@@ -241,15 +333,8 @@ class Draft:
             sceneRef=snapshot["sceneRef"],
             planPath=snapshot["planPath"],
             check=check,
+            alignment=alignment,
         )
-        if (
-            not snapshot.get("sceneRef")
-            or not snapshot.get("scene")
-            or snapshot.get("planSceneRef") != snapshot.get("sceneRef")
-            or not snapshot.get("planPath")
-        ):
-            raise ValueError("请先基于当前场景元数据完成规划")
-        canonical = snapshot["scene"]
         view = {
             **canonical,
             "source": "afsim-agent",

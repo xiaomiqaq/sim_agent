@@ -205,7 +205,7 @@ test("Deep Agents runs the Python AG-UI and checkpoint path in an isolated app",
   const authored = await run("保存")
   const writer = requests[authorStart+1]
   assert.deepEqual(writer.tools.map(t=>t.function.name).sort(),
-    ["edit_file","finish_project","list_files","load_version","lookup_reference","read_file","read_metadata","read_simulation_log","remove_file","run_simulation","write_file"])
+    ["edit_file","finish_project","list_files","list_skill_files","load_version","lookup_reference","read_file","read_metadata","read_simulation_log","read_skill","remove_file","run_simulation","write_file"])
   assert.doesNotMatch(JSON.stringify(writer.messages), /旧版测试消息/)
   const referenceRequest = requests.slice(authorStart).find(request =>
     JSON.stringify(request.tools.map(t=>t.function.name).sort()) === '["listReference","readReference","searchReference"]')

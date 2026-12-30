@@ -1,5 +1,6 @@
 """Read-only, literal search of installed AFSIM documentation and example text."""
 
+import fnmatch
 import os
 import stat
 from functools import lru_cache
@@ -123,6 +124,16 @@ def list_entries(base: Path, source: Source, subdir: str = "", pattern: str = ""
         return {"available": False, "source": source, "entries": []}
     parts = _safe_subpath(subdir)
     needle = pattern.strip().casefold()
+    is_glob = any(ch in needle for ch in "*?[]")
+
+    def matches(rel: str) -> bool:
+        if not needle:
+            return True
+        low = rel.casefold()
+        if is_glob:
+            return fnmatch.fnmatch(low, needle) or fnmatch.fnmatch(Path(low).name, needle)
+        return needle in low
+
     entries = []
     for root in roots:
         target = root
@@ -137,6 +148,16 @@ def list_entries(base: Path, source: Source, subdir: str = "", pattern: str = ""
                 break
         if not valid:
             continue
+        if is_glob and not effective_parts:
+            for item_path in sorted(_catalog(target), key=lambda p: p.as_posix().lower()):
+                rel = item_path.relative_to(base).as_posix()
+                if not matches(rel):
+                    continue
+                entries.append({"path": rel, "kind": "file"})
+                if len(entries) >= limit:
+                    return {"available": True, "source": source, "entries": entries, "truncated": True}
+            continue
+        before = len(entries)
         with os.scandir(target) as it:
             for item in sorted(it, key=lambda e: (not e.is_dir(follow_symlinks=False), e.name.lower())):
                 if item.name.startswith(".") or item.is_symlink() or item.is_junction():
@@ -147,9 +168,17 @@ def list_entries(base: Path, source: Source, subdir: str = "", pattern: str = ""
                 if not is_dir and not item.name.lower().endswith((".txt", ".rst", ".md", ".wsf", ".inc")):
                     continue
                 rel = Path(item.path).relative_to(base).as_posix()
-                if needle and needle not in rel.casefold():
+                if not matches(rel):
                     continue
                 entries.append({"path": rel, "kind": "dir" if is_dir else "file"})
+                if len(entries) >= limit:
+                    return {"available": True, "source": source, "entries": entries, "truncated": True}
+        if needle and not effective_parts and len(entries) == before:
+            for item_path in sorted(_catalog(target), key=lambda p: p.as_posix().lower()):
+                rel = item_path.relative_to(base).as_posix()
+                if not matches(rel):
+                    continue
+                entries.append({"path": rel, "kind": "file"})
                 if len(entries) >= limit:
                     return {"available": True, "source": source, "entries": entries, "truncated": True}
     return {"available": True, "source": source, "entries": entries, "truncated": False}

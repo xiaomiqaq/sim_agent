@@ -88,7 +88,8 @@ class Settings:
     @classmethod
     def load(cls):
         old = HERE.parent / "server"
-        config = {**dotenv_values(HERE / ".env"), **os.environ}
+        deep_env = {k: v for k, v in dotenv_values(HERE / ".env").items() if v is not None and v != ""}
+        config = {**deep_env, **os.environ}
         default = old if old.is_dir() else HERE / "data"
         root = Path(config.get("AFSIM_DATA_DIR") or default).expanduser().resolve()
         return cls(root, {**dotenv_values(root / ".env"), **config})

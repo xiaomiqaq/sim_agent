@@ -12,7 +12,8 @@ from pydantic import Field
 
 from .scenario import Input, Preview, ScenePatch, apply_scene_patch, normalize_scene, render
 from .simulation import Run, simulate
-from .storage import RESOURCES, dump, now, scoped, version, write_json
+from .skills_loader import read_skill_file
+from .storage import dump, now, scoped, version, write_json
 
 
 class Task(Input):
@@ -365,7 +366,7 @@ TOOLS = {
     "readSkill": (
         Skill,
         "Read afsim-skill for AFSIM syntax, templates and diagnosis.",
-        lambda p, r: (RESOURCES / "SKILL.md").read_text("utf8"),
+        lambda p, r: read_skill_file("SKILL.md", max_lines=220)["content"],
     ),
 }
 

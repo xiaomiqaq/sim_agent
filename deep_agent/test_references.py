@@ -71,3 +71,13 @@ class ReferenceTests(unittest.TestCase):
         self.assertIn("3: line3", excerpt["content"])
         with self.assertRaises(ValueError):
             read_excerpt(self.root, "demos", "../escape.txt")
+
+    def test_list_entries_recursive_glob(self):
+        docs_sub = self.docs / "sensors"
+        docs_sub.mkdir(parents=True)
+        (docs_sub / "wsf_radar_sensor.rst.txt").write_text("radar", encoding="utf8")
+        (docs_sub / "wsf_air_mover.rst.txt").write_text("mover", encoding="utf8")
+        hits = list_entries(self.root, "docs", "", "*radar*")
+        self.assertTrue(hits["available"])
+        paths = [entry["path"] for entry in hits["entries"]]
+        self.assertEqual(paths, ["afsim_doc/html/_sources/docs/sensors/wsf_radar_sensor.rst.txt"])
