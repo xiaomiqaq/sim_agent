@@ -4,8 +4,8 @@ import { test } from "node:test"
 import { createSkillsMarker } from "@b4run/core"
 import { nodeMarkerFs } from "@b4run/core/node"
 
-test("B4 discovers and loads the AFSIM route skill", async () => {
-  const routeDir = path.resolve("server/src/app/afsim")
+test("B4 discovers and loads the canonical AFSIM skill from skills/", async () => {
+  const routeDir = path.resolve(".")
   const contribution = await createSkillsMarker().load(routeDir, { markerFs: nodeMarkerFs })
   const readSkill = contribution.tools.find((tool) => tool.name === "readSkill")
 

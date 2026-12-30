@@ -32,4 +32,4 @@ tool. Scenario previews now exercise the same renderer without creating a
 version, exporting files or replacing the current project scene. Regression
 coverage is in `test/scenario-generation.test.mjs`.
 
-Copied into `vendor/afsim-scenario-skill/`: the original generators, run-output parser, reference docs, demo input and the `测试223` planning-scene XML template. The planning template is copied into the B4 workspace. The runtime generates AFSIM input separately as a WSF project. The Python scripts are retained as behavior references. Track source mappings here and implementation status in [the feature document](features.md).
+Previously `vendor/afsim-scenario-skill/` held the original XML generators, run-output parser, reference docs, demo input and the `测试223` planning-scene XML template; that duplicate directory has been removed after migration. The active WSF authoring Skill now lives solely in `skills/afsim-generate/` as an independent Git submodule. Track source mappings here and implementation status in [the feature document](features.md).

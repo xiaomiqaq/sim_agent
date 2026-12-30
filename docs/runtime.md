@@ -14,7 +14,7 @@
 | [Agent 定义](../deep_agent/agent.py) | 模型、规划与工具注册 |
 | [对话](../deep_agent/conversation.py) 与 [AG-UI 协议](../deep_agent/protocol.py) | 模型流、活动卡、审批暂停与恢复 |
 | [工程存储](../deep_agent/storage.py) 与 [会话历史](../deep_agent/history.py) | 路径隔离、版本导出、旧库读取和历史重放 |
-| [领域工具](../deep_agent/tools.py) | 规划、分析、知识库、场景和运行工具，按固定名称读取 [afsim-skill](../deep_agent/resources/SKILL.md) |
+| [领域工具](../deep_agent/tools.py) | 规划、分析、知识库、场景和运行工具，按固定名称读取 [afsim-skill](../skills/afsim-generate/SKILL.md) |
 
 配置 `B4_INTERNAL_TOKEN` 时，上游验证内部令牌和 visitor。当前 Web 代理仅注入内部令牌，未完整传递 visitor，暂不支持多人部署。未配置令牌时使用本地身份，仅适用于本机开发。工程身份来自服务端上下文。客户端转发属性只读取 `responseSchema`。
 

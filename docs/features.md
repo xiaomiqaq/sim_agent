@@ -59,6 +59,7 @@
 
 | 日期与环境 | 需求 | 结果与边界 |
 | --- | --- | --- |
+| 2026-12-30，Windows，Python 3.13.12，Node 24 | R04、R19 | Skill 去重并迁出为独立 Git submodule（`skills/afsim-generate`，初始提交 `14a19a8`，移除 `deep_agent/resources/SKILL.md`、`server/src/app/afsim/skills/`、`vendor/afsim-scenario-skill/`）。全仓仅存唯一 `SKILL.md`；Python 单元测试 49 项全部通过；`deep_agent/gateway.test.mjs` 通过；`test/*.test.mjs` 31 项通过（跳过 1 项 WSL，含 `B4 discovers and loads the canonical AFSIM skill from skills/`）；`git submodule status` 与子模块 `main...origin/main` 均干净。 |
 | 2026-12-29，Windows，Python 3.13.12，Node 24，Next.js 16.4.1，AFSIM 2.9.0 | R04–R09、R18–R23 | Python 全部单元测试 38 项通过（跳过 1 项硬链接）；`deep_agent/gateway.test.mjs` 通过（覆盖 Meta-data 增量、多工具 MCP、`afsim-agent` 编写与自动运行、`analysis-agent` 闭环、WSF 文件与日志只读接口及运行中取消）；`test/*.test.mjs` 31 项通过（跳过 1 项 WSL）；Web `typecheck` 与 `next build --webpack` 通过；本机真实 AFSIM 2.9.0 `scenario_check.exe` 与 `mission.exe` 实测通过（多文件 `WSF_SCRIPT_PROCESSOR` 工程退出码 0，探测事件 1 次，捕获 6 条脚本日志，过滤结束清理 `PLATFORM_DELETED` 后损毁数 0）。未接入真实外部规划 MCP 服务，未做真实云端大模型端到端浏览器点击验收。 |
 | 2026-12-25，Windows，Next.js 16.4.1 | R18、R23 | 设置接口及 MCP 测试通过 8 项，同源代理联调通过 2 项。独立数据目录下启动 Next.js 和 Python 服务，工作台及读取、测试、保存、再次读取、恢复请求均返回 200。未连接真实外部规划服务，未做浏览器点击验收。 |
 | 2026-12-25，Windows，AFSIM 2.9.0 | R23 | 61 秒、6 次采样，MCP 返回间隔 10 秒。真实 scenario_check.exe 返回 0，四个输入文件校验通过，ZIP 内容摘要匹配。17 项 Python 测试与对话联调通过。未运行 mission.exe。 |
@@ -73,4 +74,4 @@
 
 ## Agent Skill
 
-`readSkill` 按固定名称 `afsim-skill` 读取[随包说明](../deep_agent/resources/SKILL.md)，为模型提供语法、模板与排错指导。正文以外的文件不会自动加载。场景、规划和运行操作由[类型化工具](../deep_agent/tools.py)执行。旧版路由 Skill 保留作迁移对照。
+`readSkill` 按固定名称 `afsim-skill` 读取[唯一 Skill 入口](../skills/afsim-generate/SKILL.md)，为模型提供语法、模板与排错指导。正文以外的模板、速查和教训由 `afsim-agent` 按需通过 `list_skill_files` / `read_skill` 渐进加载。该 Skill 位于独立 Git submodule `skills/afsim-generate/`，原 `deep_agent/resources/SKILL.md`、`server/src/app/afsim/skills/` 和 `vendor/afsim-scenario-skill/` 重复副本已移除。场景、规划和运行操作由[类型化工具](../deep_agent/tools.py)执行。

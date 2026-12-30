@@ -47,8 +47,10 @@ class BackendTests(unittest.TestCase):
             if file.name not in ("test_backend.py", "fixture_host.py"):
                 shutil.copy(file, target)
         (target / "resources").mkdir()
-        for file in ("prompt.md", "SKILL.md"):
-            shutil.copy(source / "resources" / file, target / "resources")
+        shutil.copy(source / "resources" / "prompt.md", target / "resources")
+        skill_dst = self.root / "skills" / "afsim-generate"
+        skill_dst.mkdir(parents=True)
+        shutil.copy(source.parent / "skills" / "afsim-generate" / "SKILL.md", skill_dst / "SKILL.md")
         env = {
             k: v for k, v in os.environ.items() if k.upper() in ("SYSTEMROOT", "WINDIR", "TEMP", "TMP")
         }

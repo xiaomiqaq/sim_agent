@@ -4,9 +4,13 @@ import os
 import stat
 from pathlib import Path
 
-from .storage import HERE, RESOURCES
+from .storage import HERE
 
 DEFAULT_SKILL_DIR = HERE.parent / "skills" / "afsim-generate"
+MISSING_SKILL_MSG = (
+    "未找到 AFSIM Skill 目录（skills/afsim-generate），"
+    "如刚克隆主仓库请先执行 git submodule update --init --recursive"
+)
 MAX_BYTES = 512 * 1024
 TEXT_EXTS = (".md", ".txt", ".inc", ".wsf")
 
@@ -17,10 +21,13 @@ def _plain(path: Path) -> bool:
 
 def skill_root(base: Path | None = None) -> Path:
     if base is not None:
-        return Path(base)
-    if DEFAULT_SKILL_DIR.is_dir() and _plain(DEFAULT_SKILL_DIR):
-        return DEFAULT_SKILL_DIR
-    return RESOURCES
+        candidate = Path(base)
+    else:
+        override = os.environ.get("AFSIM_SKILL_DIR", "").strip()
+        candidate = Path(override).expanduser() if override else DEFAULT_SKILL_DIR
+    if not candidate.is_dir() or not _plain(candidate) or not (candidate / "SKILL.md").is_file():
+        raise ValueError(MISSING_SKILL_MSG)
+    return candidate
 
 
 def _safe_parts(rel_path: str) -> list[str]:

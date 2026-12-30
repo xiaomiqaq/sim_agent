@@ -13,7 +13,7 @@ AFSIM Planner 提供对话、地图和工程记录。独立后端使用 Python 3
 | `server/` | 保留旧版源码与本机数据。Python 默认沿用此处配置、工作区和历史记录，无需启动 B4.run。 |
 | `docs/` | 统一维护需求、功能、架构、持久化、测试和迁移资料。 |
 | `test/` | 自动化回归测试，覆盖对话历史重放和规划、场景导出。 |
-| `vendor/` | 随项目保留的场景模板、示例和早期脚本，供开发和迁移时参考。 |
+| `skills/afsim-generate/` | 唯一的 AFSIM WSF Skill（独立 Git submodule，与主仓库版本隔离）。 |
 | `node_modules/` | npm 安装生成的本地依赖，由 `package.json` 和 `package-lock.json` 管理。 |
 | `var/` | 本机运行期间使用的目录，例如 Windows 服务的启动日志。 |
 | `.git/` | Git 生成的本地仓库元数据，保存提交、分支和索引。 |
@@ -104,6 +104,25 @@ npm run dev:web
 | `OPENAI_API_KEY` | 云端接口填写真实 API Key；本地且不鉴权的兼容接口可以留空。 |
 
 两个导出目录需提前创建，填写 Windows 绝对路径，例如 `C:\Users\13766\Documents\PlannerExports`。设置仅对新保存的版本生效。规划和场景在数据目录的 `workspace` 下保存原件，并按 `projects/<owner>/<thread>/<类型>/<版本>/` 导出副本。活动卡片会显示导出位置或失败原因。
+
+## Skill 子模块管理
+
+项目唯一的 AFSIM Skill 位于 `skills/afsim-generate/`，以独立 Git submodule 维护（默认指向本机 bare 仓库 `C:/Users/13766/projects/afsim-generate-skill.git`，可通过 `AFSIM_SKILL_DIR` 环境变量覆盖）。
+
+拉取或初始化子模块（使用本机 `file` 协议地址时需允许 file 协议）：
+
+```powershell
+git -c protocol.file.allow=always submodule update --init --recursive
+```
+
+后续迁移到 GitHub 远端仓库后：
+
+```powershell
+git -C skills/afsim-generate remote set-url origin https://github.com/<you>/<skill-repo>.git
+git -C skills/afsim-generate push -u origin main
+git submodule set-url skills/afsim-generate https://github.com/<you>/<skill-repo>.git
+git submodule sync
+```
 
 ## 延伸阅读
 
