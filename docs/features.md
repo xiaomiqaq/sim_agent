@@ -27,6 +27,14 @@
 | R08 | 结果分析 `analyze` · 已实现 | 独立 [analysis-agent](../deep_agent/analysis_agent.py) 读取当轮策略、目标、增强事件解析（命中/脱靶/探测/损毁，过滤 `SIMULATION_COMPLETE` 后清理事件）和运行日志，持久化每轮判定、失败根因、目标证据与下轮建议，并在前端每轮卡片展示。 | [分析测试](../deep_agent/test_analysis_agent.py)、[复核逻辑测试](../test/round-review.test.mjs)及[网关测试](../deep_agent/gateway.test.mjs)通过。真实大模型多轮分析准确性待实测。 |
 | R09 | 策略修改 `revise` · 已实现 | 时间线展示历次轮次、策略与分析建议，新增“最新两轮对比”面板，并支持主 Agent 按 `AFSIM_MAX_AUTO_ROUNDS`（默认 3 轮）自动驱动下一轮重规划与仿真。 | 见[阶段视图](../web/app/components/WorkflowStageViews.tsx)与[视图测试](../test/workflow-views.test.mjs)。 |
 
+### R07、R08 C100217 区域覆盖率
+
+[afsim-agent](../deep_agent/afsim_agent.py) 在草稿上调用 [configure_sensor_coverage](../deep_agent/coverage.py)，再由原有发布、审批及运行流程执行。运行记录的 `summary.coverage` 保存比例（0 到 1），首次覆盖时间为 -1 表示未覆盖。相对路径 `coveragePath` 和 `coverageCsvPath` 指向本轮 JSON 与 CSV。缺失或无效的报告、采样行数错误及末行与汇总不符会使运行失败。未启用时沿用原流程。
+
+需要把 C100217.dll 装到校验器与 Mission 可见的 `bin/wsf_plugins`。每个场景支持一个配置块，使用实时姿态做距离、视场及地形可见性判定。只统计有效扫描面积，不能当作目标探测概率。没有单独新增前端图表。
+
+2026-12-30 在 Windows 上使用 [工具测试](../deep_agent/test_coverage.py) 和 AFSIM 2.9.0 验证了草稿、校验、仿真、结果校验及保存。设置 `C100217_TEST_ROOT` 指向插件源码根目录后运行 `python -m unittest deep_agent.test_coverage` 可包含实机用例。合成雷达场景 540 秒，541 次采样，累计覆盖率约 59.72%。已复核默认插件路径。未验证云端模型自主选择工具和 Warlock 界面操作。
+
 ## 数据与部署
 
 对应[需求 R10–R14、R19–R23](requirements.md#数据与部署)。

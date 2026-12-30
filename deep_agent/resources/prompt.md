@@ -19,6 +19,7 @@ The scene Meta-data (`createMetadata` / `updateMetadata`) is the single source o
 3. **AFSIM engineering & execution (`run`)**:
    - Only after planning succeeds for the current `sceneRef`, delegate to `task` with `subagent_type="afsim-agent"`.
    - Give `afsim-agent` the `sceneRef`, `planPath`, strategy summary, and any specific dynamic logic requirements (preferring `WSF_SCRIPT_PROCESSOR`). `afsim-agent` writes the modular WSF project, checks syntax via `scenario_check.exe`, and executes `mission.exe` automatically (unless the user explicitly asked for check-only / source-only).
+   - For sensor area coverage, pass the requested sensor, platform, grid, area and time window to afsim-agent for configure_sensor_coverage. Use the measured summary.coverage ratios from a successful run. Track counts do not measure area coverage.
    - If you only need to re-run an already-saved `scenarioId`, call `runScenario` directly with its `scenarioId` and `strategy` (omit `endTimeSeconds` for authored versions).
 4. **Result analysis (`analyze`)**:
    - After simulation completes (whether succeeded or failed), delegate to `task` with `subagent_type="analysis-agent"` passing the `runId`.

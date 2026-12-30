@@ -15,6 +15,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import Field
 
 from .authoring import Draft
+from .coverage import CoverageRequest
 from .scenario import Input
 from .simulation import Run, read_run_log, simulate
 from .storage import dump
@@ -60,6 +61,9 @@ Never invent WSF syntax from memory. Always start from verified templates and re
   - `config/` (`random_seed`, `event_output` to `events.evt` with `enable all`, single `end_time` 1..86400 sec)
 - Safety: UTF-8 text only (.txt/.wsf/.inc/.md). Never use `file_path`, `FileIO`, `System`, absolute host paths, or `..`.
 - Revisions: call `load_version(scenarioId)` first, then `read_file` and `edit_file` while preserving modular structure.
+- For C100217 sensor area coverage, call configure_sensor_coverage on the completed draft before
+  finish_project. Use the exact platform and sensor instance names. Preserve an existing block
+  on revisions or edit it in place. Only report measured results from summary.coverage.
 - Call `finish_project` after writing (`finish_project` checks include tree, metadata alignment, and `scenario_check.exe`).
 - Once `finish_project` succeeds, call `run_simulation(scenarioId, strategy)` automatically. On runtime failure,
   call `read_simulation_log`, fix in a fresh version via `load_version`, and re-run (max 2 runs per task).
@@ -151,6 +155,11 @@ def draft_tools(draft_or_box, librarian, allow_run=True):
 
         return await safe(_clone)
 
+    @tool(args_schema=CoverageRequest)
+    async def configure_sensor_coverage(**kwargs) -> str:
+        """Append one C100217 radar or EO/IR area coverage request to a draft before publishing."""
+        return await safe(CoverageRequest(**kwargs).attach, state_box["draft"])
+
     @tool(args_schema=PublishInput)
     async def finish_project(summary: str = "") -> str:
         """Validate with scenario_check.exe and save this WSF source version, keeping authoritative metadata intact."""
@@ -227,6 +236,7 @@ def draft_tools(draft_or_box, librarian, allow_run=True):
         read_file,
         list_files,
         load_version,
+        configure_sensor_coverage,
         finish_project,
     ]
     if allow_run:

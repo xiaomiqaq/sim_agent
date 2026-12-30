@@ -15,6 +15,7 @@ from uuid import uuid4
 from pydantic import Field
 
 from .authoring import PREFIX, eligibility, load_sources
+from .coverage import read_coverage, requests_coverage
 
 from .scenario import Input, classify, coordinate, validate_route
 from .sampling import LESSON, sampling_result, verify_lesson
@@ -314,6 +315,17 @@ async def simulate(project, request, progress):
         if schedule and status == "succeeded":
             log.seek(0)
             analysis["sampling"] = sampling_result(schedule, log)
+    if status == "succeeded" and requests_coverage(files):
+        progress("正在校验 C100217 覆盖率结果")
+        try:
+            coverage = read_coverage(folder)
+        except (ValueError, OSError) as exc:
+            status, error = "failed", str(exc)
+        else:
+            analysis["coverage"] = coverage
+            analysis["summary"]["coverage"] = coverage
+            record["coveragePath"] = relative + "/coverage.json"
+            record["coverageCsvPath"] = relative + "/coverage.csv"
     duration = int((time.monotonic() - started) * 1000)
     record.update(
         status=status,
