@@ -1,4 +1,4 @@
 [submodule "skills/afsim-generate"]
 	path = skills/afsim-generate
-	url = C:/Users/13766/projects/afsim-generate-skill.git
+	url = https://github.com/xiaomiqaq/afsim-skill.git
 	branch = main

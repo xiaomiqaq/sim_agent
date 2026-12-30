@@ -107,21 +107,18 @@ npm run dev:web
 
 ## Skill 子模块管理
 
-项目唯一的 AFSIM Skill 位于 `skills/afsim-generate/`，以独立 Git submodule 维护（默认指向本机 bare 仓库 `C:/Users/13766/projects/afsim-generate-skill.git`，可通过 `AFSIM_SKILL_DIR` 环境变量覆盖）。
+项目唯一的 AFSIM Skill 位于 `skills/afsim-generate/`，以独立 Git submodule 维护，跟踪 [xiaomiqaq/afsim-skill](https://github.com/xiaomiqaq/afsim-skill)（`main` 分支），可通过 `AFSIM_SKILL_DIR` 环境变量覆盖路径。
 
-拉取或初始化子模块（使用本机 `file` 协议地址时需允许 file 协议）：
+克隆主仓库时可直接连带拉取子模块：
 
 ```powershell
-git -c protocol.file.allow=always submodule update --init --recursive
+git clone --recurse-submodules https://github.com/xiaomiqaq/sim_agent.git
 ```
 
-后续迁移到 GitHub 远端仓库后：
+已有工作区初始化或更新子模块：
 
 ```powershell
-git -C skills/afsim-generate remote set-url origin https://github.com/<you>/<skill-repo>.git
-git -C skills/afsim-generate push -u origin main
-git submodule set-url skills/afsim-generate https://github.com/<you>/<skill-repo>.git
-git submodule sync
+git submodule update --init --recursive
 ```
 
 ## 延伸阅读
