@@ -1,0 +1,68 @@
+{
+  "id": "c100217.sensor_coverage",
+  "name": "传感器区域覆盖率分析",
+  "version": "1.0.0",
+  "provider": "custom",
+  "level": 3,
+  "description": "使用 C100217.dll 插件统计指定时间段内雷达或光电/红外传感器对固定全局 zone 或矩形区域的有效扫描覆盖比例（基于实时姿态、视场、距离与地形可见性判定）。",
+  "keywords": [
+    "覆盖率",
+    "区域覆盖",
+    "传感器覆盖",
+    "扫描覆盖",
+    "探测覆盖率",
+    "sensor_coverage",
+    "area_coverage",
+    "C100217"
+  ],
+  "analysisTypes": [
+    "area_coverage",
+    "sensor_coverage"
+  ],
+  "capabilities": [
+    "instantaneous_coverage",
+    "cumulative_coverage",
+    "time_average_coverage",
+    "first_coverage_time"
+  ],
+  "limitations": [
+    "只支持雷达（WSF_RADAR_SENSOR）或光电/红外传感器，不支持 WSF_GEOMETRIC_SENSOR（否则报 unsupported sensor category）",
+    "只统计有效扫描面积，不能当作目标探测概率",
+    "每个工程仅支持一个 sensor_coverage 配置块",
+    "无需且不要在 Meta-data deployment 中添加虚拟网格点平台（如 TARGET_PT）",
+    "需要 C100217.dll 插件安装在 bin/wsf_plugins 或 WSF_PLUGIN_PATH"
+  ],
+  "runtime": {
+    "plugin": "C100217.dll",
+    "afsimVersion": "2.9.0"
+  },
+  "disambiguation": {
+    "officialSimilar": [
+      "WSF_SENSOR_COVERAGE",
+      "sensor_coverage",
+      "coverage"
+    ],
+    "rule": "本环境使用自研 C100217 sensor_coverage（工具 configure_sensor_coverage），语法与 AFSIM 官方 WSF_SENSOR_COVERAGE 完全不同；请优先使用 c100217.sensor_coverage，切勿混用官方 WSF_SENSOR_COVERAGE / WSF_ZONE_BASED_GRID 或添加 TARGET_PT 虚拟平台。"
+  },
+  "authoring": {
+    "keyword": "sensor_coverage",
+    "tool": "configure_sensor_coverage",
+    "adapter": "deep_agent.coverage.CoverageAdapter"
+  },
+  "analysis": {
+    "resultPath": "summary.coverage",
+    "outputFiles": [
+      "coverage.json",
+      "coverage.csv"
+    ]
+  },
+  "errorPatterns": [
+    "sensor_coverage",
+    "C100217",
+    "coverage.json",
+    "coverage.csv"
+  ],
+  "examples": [
+    "examples/basic.txt"
+  ]
+}

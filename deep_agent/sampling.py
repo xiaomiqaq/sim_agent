@@ -101,36 +101,6 @@ def write_inputs(folder, files):
         path.write_bytes(text.encode("utf8"))
 
 
-async def check_inputs(exe, folder):
-    if not exe:
-        return {"status": "not_configured"}
-    path = configured(exe)
-    if path.name.lower() != "scenario_check.exe" or not path.is_file():
-        raise ValueError("AFSIM_SCENARIO_CHECK_EXE 必须指向 scenario_check.exe")
-    process = await asyncio.create_subprocess_exec(
-        str(path),
-        str(folder / "scenario.txt"),
-        cwd=folder,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.STDOUT,
-        stdin=subprocess.DEVNULL,
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-    )
-    try:
-        output, _ = await asyncio.wait_for(process.communicate(), 30)
-    except TimeoutError as exc:
-        raise ValueError("想定校验超过 30 秒，未保存工程") from exc
-    finally:
-        if process.returncode is None:
-            process.kill()
-            await process.wait()
-    return {
-        "status": "passed" if process.returncode == 0 else "failed",
-        "exitCode": process.returncode,
-        "log": output.decode("utf8", errors="replace").replace(str(folder), ".")[-2000:],
-    }
-
-
 async def create_lesson(project, request):
     settings = project.settings
     params = SamplingRequest(durationSeconds=request.durationSeconds, sampleCount=request.sampleCount)
@@ -139,10 +109,7 @@ async def create_lesson(project, request):
         return schedule
     files = files_for(schedule)
     digest = hashlib.sha256(dump(files).encode()).hexdigest()
-    with tempfile.TemporaryDirectory(prefix="sampling-") as tmp:
-        folder = Path(tmp)
-        write_inputs(folder, files)
-        check = await check_inputs(settings.get("AFSIM_SCENARIO_CHECK_EXE"), folder)
+    check = {"status": "skipped", "mode": "mission_direct"}
     scene = {
         "title": "定时采样实验",
         "lesson": LESSON,

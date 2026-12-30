@@ -96,8 +96,8 @@ npm run dev:web
 | --- | --- |
 | `AFSIM_PLAN_OUTPUT_DIR` | Windows 规划导出目录，可以留空。 |
 | `AFSIM_SCENARIO_OUTPUT_DIR` | Windows 场景导出目录，可以留空。 |
-| `AFSIM_MISSION_EXE` | AFSIM Windows 主程序完整路径，例如 `C:\AFSIM\bin\mission.exe`。 |
-| `AFSIM_SCENARIO_CHECK_EXE` | 可选的 Windows 场景检查程序完整路径。 |
+| `AFSIM_MISSION_EXE` | AFSIM Windows 主程序完整路径，例如 `C:\AFSIM\bin\mission.exe`（运行前自动校验语法，不再需要 `scenario_check.exe`）。 |
+| `AFSIM_MODULES_DIRS` | 可选的外部自定义 AFSIM 模块知识包目录（多个路径用 `;` 分隔），默认自动加载 `deep_agent/afsim_modules/`。 |
 | `AFSIM_MODEL` | 模型 ID，兼容 `B4_MODEL`，默认 `gpt-5-mini`。 |
 | `AFSIM_DATA_DIR` | 可选数据根目录。现有前端的本机永久清理依赖默认 `server` 目录。 |
 | `OPENAI_BASE_URL` | OpenAI 兼容接口的基础地址，留空时使用 SDK 默认地址。自定义服务需支持模型工具调用。 |

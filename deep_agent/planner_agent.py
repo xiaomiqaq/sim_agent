@@ -10,6 +10,7 @@ from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import Field
 
+from .module_registry import render_catalog
 from .planner_mcp import discover_planner, invoke_planner
 from .storage import dump
 from .tools import Plan, save_plan
@@ -20,7 +21,7 @@ engagement schemes with the configured external MCP planning system.
 
 Workflow:
 1. Call read_metadata to inspect the authoritative scene metadata (platforms, positions, sensors,
-   weapons, areas, missionGoal, successCriteria, sceneRef).
+   weapons, areas, missionGoal, successCriteria, analysisRequirements, sceneRef).
 2. Call read_iteration_history when revising a strategy so you understand previous rounds'
    strategies, simulation outcomes, failure reasons, and analysis advice.
 3. Call discover_planner_tool to inspect the configured MCP planning tool(s) and JSON Schema.
@@ -66,6 +67,7 @@ def planner_agent(model, project):
                         or snapshot["scene"].get("missionGoal", ""),
                         "successCriteria": snapshot.get("successCriteria")
                         or snapshot["scene"].get("successCriteria", []),
+                        "analysisRequirements": snapshot["scene"].get("analysisRequirements", []),
                         "scene": snapshot["scene"],
                     }
                 )
@@ -156,9 +158,10 @@ def planner_agent(model, project):
                     return AIMessage(content="Saved")
                 return await handler(request)
 
+            planner_prompt = PROMPT + render_catalog("planner", project.settings)
             agent = create_agent(
                 model=model,
-                system_prompt=PROMPT,
+                system_prompt=planner_prompt,
                 tools=[
                     read_metadata,
                     read_iteration_history,

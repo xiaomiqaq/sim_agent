@@ -62,7 +62,7 @@ export function SettingsDialog({ settings, onChange, onClose }: SettingsDialogPr
             </div>
             <div className="settings-note">
               <b>AFSIM 可执行文件</b>
-              <p><code>AFSIM_MISSION_EXE</code> 填写主程序的完整路径，<code>AFSIM_SCENARIO_CHECK_EXE</code> 可选填检查程序路径。</p>
+              <p><code>AFSIM_MISSION_EXE</code> 填写主程序完整路径（<code>mission.exe</code> 会在运行前直接校验脚本语法）。</p>
             </div>
             <div className="settings-note">
               <b>自定义模型</b>

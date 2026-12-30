@@ -15,7 +15,7 @@ from uuid import uuid4
 from pydantic import Field
 
 from .authoring import PREFIX, eligibility, load_sources
-from .coverage import read_coverage, requests_coverage
+from .module_registry import collect_run_results, troubleshooting_for_error
 
 from .scenario import Input, classify, coordinate, validate_route
 from .sampling import LESSON, sampling_result, verify_lesson
@@ -221,6 +221,30 @@ async def execute(command, folder, prefix, timeout):
                 await process.wait()
 
 
+def extract_error_detail(text: str, limit: int = 1000) -> str:
+    """Pull concise FATAL/ERROR diagnostic lines and file/line context from AFSIM logs."""
+    lines = text.splitlines()
+    snippets: list[str] = []
+    idx = 0
+    while idx < len(lines):
+        line = lines[idx]
+        if "ERROR:" in line or "FATAL:" in line:
+            block = [line.strip()]
+            for extra in lines[idx + 1 : idx + 3]:
+                stripped = extra.strip()
+                if stripped:
+                    block.append(stripped)
+            snippets.append(" | ".join(block))
+            idx += 3
+            if len(snippets) >= 3:
+                break
+            continue
+        idx += 1
+    if not snippets:
+        return ""
+    return "\n".join(snippets)[:limit]
+
+
 async def simulate(project, request, progress):
     data = project.snapshot()
     ident = validate_id(request.scenarioId)
@@ -249,9 +273,6 @@ async def simulate(project, request, progress):
     mission = configured(get("AFSIM_MISSION_EXE"))
     if mission.suffix.lower() != ".exe" or not mission.is_file():
         raise ValueError("请检查 AFSIM_MISSION_EXE 的 .exe 路径")
-    check = get("AFSIM_SCENARIO_CHECK_EXE")
-    if check:
-        check = str(configured(check))
     stage = configured(get("AFSIM_WINDOWS_RUN_DIR", str(Path(mission.anchor) / "b4run-afsim-runs")))
     if stage.resolve().is_relative_to(project.workspace):
         raise ValueError("中转目录必须位于工作区之外")
@@ -285,17 +306,10 @@ async def simulate(project, request, progress):
         startedAt=now(),
     )
     write_json(folder / "manifest.json", {**manifest, **record})
-    code, error, prefix = None, None, ""
+    code, error = None, None
     try:
-        if check:
-            prefix = "scenario-check."
-            progress("正在校验想定")
-            manifest["checkCommand"] = [check, entry]
-            if await execute(manifest["checkCommand"], folder, prefix, 60):
-                raise ValueError("想定校验失败，请查看校验日志")
-        prefix = ""
-        progress("正在运行 AFSIM")
-        code = await execute(command, folder, prefix, 300)
+        progress("正在运行 AFSIM（含语法检查与执行）")
+        code = await execute(command, folder, "", 300)
         status = "succeeded" if code == 0 else "failed"
         if code:
             error = f"mission.exe exited with code {code}"
@@ -305,7 +319,7 @@ async def simulate(project, request, progress):
         status, error = "timed_out", "运行超时"
     except (ValueError, OSError) as exc:
         status, error = "failed", str(exc)
-    output = folder / (prefix + "stdout.log")
+    output = folder / "stdout.log"
     events = folder / "events.evt"
     source = events if events.is_file() else output
     with source.open(encoding="utf8", errors="replace") as lines:
@@ -315,17 +329,42 @@ async def simulate(project, request, progress):
         if schedule and status == "succeeded":
             log.seek(0)
             analysis["sampling"] = sampling_result(schedule, log)
-    if status == "succeeded" and requests_coverage(files):
-        progress("正在校验 C100217 覆盖率结果")
+    if status == "succeeded":
+        progress("正在校验自定义模块结果")
         try:
-            coverage = read_coverage(folder)
+            module_records, summary_updates, record_fields = collect_run_results(
+                files, saved, folder, relative, settings=project.settings
+            )
         except (ValueError, OSError) as exc:
             status, error = "failed", str(exc)
         else:
-            analysis["coverage"] = coverage
-            analysis["summary"]["coverage"] = coverage
-            record["coveragePath"] = relative + "/coverage.json"
-            record["coverageCsvPath"] = relative + "/coverage.csv"
+            if summary_updates:
+                for key, val in summary_updates.items():
+                    analysis[key] = val
+                    analysis["summary"][key] = val
+            if record_fields:
+                record.update(record_fields)
+            if module_records:
+                record["modules"] = module_records
+    if status != "succeeded":
+        diag_parts = [error or ""]
+        for log_name in ("stderr.log", "stdout.log"):
+            log_path = folder / log_name
+            if log_path.is_file():
+                try:
+                    raw = log_path.read_bytes()
+                    diag_parts.append(raw[-8192:].decode("utf8", errors="replace"))
+                except OSError:
+                    pass
+        hints = troubleshooting_for_error("\n".join(diag_parts), settings=project.settings)
+        if hints:
+            record["moduleHints"] = hints
+        detail = extract_error_detail("\n".join(diag_parts))
+        if detail:
+            record["errorDetail"] = detail
+            if error and error.startswith("mission.exe exited with code"):
+                first_line = detail.splitlines()[0][:240]
+                error = f"{error}: {first_line}"
     duration = int((time.monotonic() - started) * 1000)
     record.update(
         status=status,
@@ -335,8 +374,8 @@ async def simulate(project, request, progress):
         afsimVersion=program[1] if program else None,
         summary=analysis,
         error=error,
-        stdoutPath=relative + "/" + output.name,
-        stderrPath=relative + "/" + prefix + "stderr.log",
+        stdoutPath=relative + "/stdout.log",
+        stderrPath=relative + "/stderr.log",
     )
     write_json(
         folder / "manifest.json",

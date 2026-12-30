@@ -20,7 +20,7 @@
 
 | 编号 | 阶段与状态值 | 现在可以做什么 | 实现范围与证据 |
 | --- | --- | --- | --- |
-| R04 | 初始态势 `generate` · 已实现 | 主 Agent 通过 `createMetadata` / `updateMetadata` 维护权威 Meta-data（含任务目标、平台路线与交战方案），MapLibre 实时渲染；`planner-agent` 读取 Meta-data 与历史分析、经通用 MCP 规划并同步派生新版 Meta-data；`afsim-agent` 编写模块化 WSF（放开合法红蓝/武器/传感器/`WSF_SCRIPT_PROCESSOR` 语法，保留路径与宿主机 IO 安全边界）并调用 `scenario_check.exe` 校验。 | [流程测试](../deep_agent/gateway.test.mjs)、[草稿测试](../deep_agent/test_authoring.py)与[元数据测试](../deep_agent/test_scene_metadata.py)通过；已使用本机真实 AFSIM 2.9.0 `scenario_check.exe` 与 `mission.exe` 跑通含 `WSF_SCRIPT_PROCESSOR` 的多文件工程闭环。 |
+| R04 | 初始态势 `generate` · 已实现 | 主 Agent 通过 `createMetadata` / `updateMetadata` 维护权威 Meta-data（含任务目标、平台路线、交战方案及 `analysisRequirements`），MapLibre 实时渲染；`planner-agent` 读取 Meta-data 与历史分析、经通用 MCP 规划并同步派生新版 Meta-data；`afsim-agent` 编写模块化 WSF（放开合法红蓝/武器/传感器/`WSF_SCRIPT_PROCESSOR` 语法，保留路径与宿主机 IO 安全边界），经静态/对齐/模块要求校验后直接由 `mission.exe` 校验并运行（已移除独立的 `scenario_check.exe` 步骤）。 | [流程测试](../deep_agent/gateway.test.mjs)、[草稿测试](../deep_agent/test_authoring.py)、[模块注册中心测试](../deep_agent/test_module_registry.py)与[元数据测试](../deep_agent/test_scene_metadata.py)通过；已用本机真实 AFSIM 2.9.0 验证 `mission.exe` 直接运行与插件发现。 |
 | R05 | 初始态势 · 地图 · 已实现 | 支持自动、离线示意图或自定义底图，展示平台、航线、航点标记、交战连线和区域；点击平台弹出 Meta-data 详情卡片；规划页支持切换对比初始态势与规划后态势。 | 见[地图组件](../web/app/components/ScenarioMap.tsx)与[阶段视图](../web/app/components/WorkflowStageViews.tsx)。离线回退和浏览器实机交互待人工点检。 |
 | R06 | 任务规划 `plan` · 已实现 | `planner-agent` 读取当前 Meta-data 与历史轮次分析，经配置的通用 MCP 工具（支持自动发现全部只读工具或指定单工具）得到策略方案，保存 `plan.json`、`plan.md`、`meta.json` 并按需派生新版 Meta-data。 | 见[planner-agent](../deep_agent/planner_agent.py)、[MCP adapter](../deep_agent/planner_mcp.py)与[设置组件](../web/app/components/McpSettings.tsx)。真实外部规划 MCP 待接入方联调。 |
 | R07 | 运行想定 `run` · 已实现 | `afsim-agent` 校验通过后默认自动运行 `mission.exe`（支持 `AFSIM_REQUIRE_RUN_APPROVAL=1` 切回人工审批）；运行页新增 WSF 多文件目录树源码预览与 `stdout`/`stderr`/`events` 在线日志查看。 | [运行器](../deep_agent/simulation.py)、[只读工程接口](../deep_agent/api.py)与本机 AFSIM 2.9.0 实测通过；运行中取消已在[网关测试](../deep_agent/gateway.test.mjs)验证。 |
@@ -29,11 +29,11 @@
 
 ### R07、R08 C100217 区域覆盖率
 
-[afsim-agent](../deep_agent/afsim_agent.py) 在草稿上调用 [configure_sensor_coverage](../deep_agent/coverage.py)，再由原有发布、审批及运行流程执行。运行记录的 `summary.coverage` 保存比例（0 到 1），首次覆盖时间为 -1 表示未覆盖。相对路径 `coveragePath` 和 `coverageCsvPath` 指向本轮 JSON 与 CSV。缺失或无效的报告、采样行数错误及末行与汇总不符会使运行失败。未启用时沿用原流程。
+已恢复使用 `C100217.dll` 插件并通过模块注册中心管理（`deep_agent/afsim_modules/sensor_coverage/`，`id: c100217.sensor_coverage`）。
 
-需要把 C100217.dll 装到校验器与 Mission 可见的 `bin/wsf_plugins`。每个场景支持一个配置块，使用实时姿态做距离、视场及地形可见性判定。只统计有效扫描面积，不能当作目标探测概率。没有单独新增前端图表。
-
-2026-12-30 在 Windows 上使用 [工具测试](../deep_agent/test_coverage.py) 和 AFSIM 2.9.0 验证了草稿、校验、仿真、结果校验及保存。设置 `C100217_TEST_ROOT` 指向插件源码根目录后运行 `python -m unittest deep_agent.test_coverage` 可包含实机用例。合成雷达场景 540 秒，541 次采样，累计覆盖率约 59.72%。已复核默认插件路径。未验证云端模型自主选择工具和 Warlock 界面操作。
+- `CoverageAdapter`（[coverage.py](../deep_agent/coverage.py)）支持 `zone` 引用固定全局 WSF 区域或矩形参数（二选一互斥），通过 `configure_sensor_coverage` 工具写入 `scenario.txt`。
+- 仿真完成后强校验 `coverage.json` 与 `coverage.csv` 一致性并写入 `summary.coverage`（`instantaneous_coverage`、`cumulative_coverage`、`time_average_coverage`、`first_coverage_time_sec`、`sample_count`、`grid_points` 及可选 `zone`），相对路径 `coveragePath` 与 `coverageCsvPath` 指向本轮报告。缺失或无效报告即使 `mission.exe` 返回 0 也会判定失败。
+- `mission.exe` 非 0 退出时自动提取 `FATAL:`/`ERROR:` 诊断行到 `record.errorDetail` 并附带 `moduleHints`；`afsim-agent` 子图 `recursion_limit=160` 并在达最大尝试次数或步数上限时优雅返回结构化回执。
 
 ## 数据与部署
 
@@ -67,6 +67,8 @@
 
 | 日期与环境 | 需求 | 结果与边界 |
 | --- | --- | --- |
+| 2026-12-30，Windows，Python 3.13.12，Node 24，AFSIM 2.9.0，`qwen4-35b-a3b` | R04、R07、R08 | 最终合入：AFSIM 模块注册中心（`deep_agent/module_registry.py` + `deep_agent/afsim_modules/sensor_coverage/`，`c100217.sensor_coverage` 插件模式，支持 `zone` 与矩形互斥参数及 `WSF_RADAR_SENSOR` 限制说明）、移除独立 `scenario_check.exe` 步骤（由 `mission.exe` 直接校验并执行）、Meta-data `analysisRequirements` 强门禁，以及 4 项稳定性修复（`afsim-agent` `recursion_limit=160`、主图 `120`、达最大运行次数自动收尾、`GraphRecursionError` 结构化兜底、`mission.exe` 失败自动提取 `errorDetail` 与 `moduleHints`）。验证：`module_registry --verify` 返回 `ok: true`；Python 单元测试 61 项全部通过（0 failed, 0 skipped，含真机 `mission.exe` + `C100217.dll`）；`deep_agent/gateway.test.mjs` 1/1 通过；`test/*.test.mjs` 31 项通过（跳过 1 项 WSL）；Web `typecheck` 通过；并经本机 Web 工作台人工测试通过。 |
+| 2026-12-30，Windows，Python 3.13.12，Node 24 | R04、R07、R08 | 落地精简版 AFSIM 模块注册中心（`deep_agent/module_registry.py` + `deep_agent/afsim_modules/sensor_coverage/`），将 `coverage.py` 适配为首个 Level 3 `CoverageAdapter`，Meta-data 支持 `analysisRequirements` 强门禁，`references.py` 支持 `source="modules"`、mtime 缓存热刷新及重名冲突告警，并移除独立的 `scenario_check.exe` 步骤（由 `mission.exe` 直接校验并执行）。验证：`python -m deep_agent.module_registry --verify` 返回 `ok: true`（并检测到本机 `C100217.dll`）；Python 单元测试 62 项通过（跳过 2 项需 `C100217_TEST_ROOT` 的实机用例）；`deep_agent/gateway.test.mjs` 1 项通过；`test/*.test.mjs` 31 项通过（跳过 1 项 WSL）；Web `typecheck` 通过。 |
 | 2026-12-30，Windows，Python 3.13.12，Node 24 | R04、R19 | Skill 去重并迁出为独立 Git submodule（`skills/afsim-generate`，初始提交 `14a19a8`，移除 `deep_agent/resources/SKILL.md`、`server/src/app/afsim/skills/`、`vendor/afsim-scenario-skill/`）。全仓仅存唯一 `SKILL.md`；Python 单元测试 49 项全部通过；`deep_agent/gateway.test.mjs` 通过；`test/*.test.mjs` 31 项通过（跳过 1 项 WSL，含 `B4 discovers and loads the canonical AFSIM skill from skills/`）；`git submodule status` 与子模块 `main...origin/main` 均干净。 |
 | 2026-12-29，Windows，Python 3.13.12，Node 24，Next.js 16.4.1，AFSIM 2.9.0 | R04–R09、R18–R23 | Python 全部单元测试 38 项通过（跳过 1 项硬链接）；`deep_agent/gateway.test.mjs` 通过（覆盖 Meta-data 增量、多工具 MCP、`afsim-agent` 编写与自动运行、`analysis-agent` 闭环、WSF 文件与日志只读接口及运行中取消）；`test/*.test.mjs` 31 项通过（跳过 1 项 WSL）；Web `typecheck` 与 `next build --webpack` 通过；本机真实 AFSIM 2.9.0 `scenario_check.exe` 与 `mission.exe` 实测通过（多文件 `WSF_SCRIPT_PROCESSOR` 工程退出码 0，探测事件 1 次，捕获 6 条脚本日志，过滤结束清理 `PLATFORM_DELETED` 后损毁数 0）。未接入真实外部规划 MCP 服务，未做真实云端大模型端到端浏览器点击验收。 |
 | 2026-12-25，Windows，Next.js 16.4.1 | R18、R23 | 设置接口及 MCP 测试通过 8 项，同源代理联调通过 2 项。独立数据目录下启动 Next.js 和 Python 服务，工作台及读取、测试、保存、再次读取、恢复请求均返回 200。未连接真实外部规划服务，未做浏览器点击验收。 |

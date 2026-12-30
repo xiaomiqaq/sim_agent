@@ -10,6 +10,7 @@ from langchain_core.tools import StructuredTool
 from langgraph.config import get_stream_writer
 from pydantic import Field
 
+from .module_registry import read_module_entry
 from .scenario import Input, Preview, ScenePatch, apply_scene_patch, normalize_scene, render
 from .simulation import Run, simulate
 from .skills_loader import read_skill_file
@@ -68,6 +69,12 @@ class Analysis(Input):
 
 class Skill(Input):
     name: Literal["afsim-skill"]
+
+
+class ModuleQuery(Input):
+    moduleId: str = Field(default="", max_length=120)
+    section: Literal["all", "overview", "config", "output", "troubleshooting", "example"] = "all"
+    query: str = Field(default="", max_length=200)
 
 
 class MetadataRequest(Preview):
@@ -153,6 +160,7 @@ def get_project_state(project, _request=None):
         stage=data.get("stage", "generate"),
         missionGoal=data.get("missionGoal") or scene.get("missionGoal", ""),
         successCriteria=data.get("successCriteria") or scene.get("successCriteria", []),
+        analysisRequirements=scene.get("analysisRequirements") or [],
         currentRound=len(iterations),
         currentStrategy=data.get("currentStrategy") or (data.get("plan") or {}).get("strategy", ""),
         sceneRef=data.get("sceneRef"),
@@ -367,6 +375,11 @@ TOOLS = {
         Skill,
         "Read afsim-skill for AFSIM syntax, templates and diagnosis.",
         lambda p, r: read_skill_file("SKILL.md", max_lines=220)["content"],
+    ),
+    "readModule": (
+        ModuleQuery,
+        "List/search installed custom AFSIM modules (when moduleId is empty) or read one module's guide, schema, and examples.",
+        lambda p, r: read_module_entry(r.moduleId, r.section, r.query, settings=p.settings),
     ),
 }
 

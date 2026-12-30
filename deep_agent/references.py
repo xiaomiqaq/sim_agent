@@ -3,13 +3,17 @@
 import fnmatch
 import os
 import stat
-from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
+from .module_registry import conflict_warnings_for_query, module_roots
+
 MAX_BYTES = 1024 * 1024
 MAX_HITS = 5
-Source = Literal["docs", "demos"]
+Source = Literal["docs", "demos", "modules"]
+_CATALOG_CACHE: dict[str, tuple[tuple[tuple[str, int], ...], tuple[Path, ...]]] = {}
+_MODULE_EXTS = (".txt", ".rst", ".md", ".wsf", ".inc", ".json")
+_DOC_EXTS = (".txt", ".rst", ".md", ".wsf", ".inc")
 
 
 def _plain(path: Path):
@@ -31,26 +35,53 @@ def _sources(base: Path, source: Source):
             root = base / name
             if _plain(root) and root.is_dir():
                 yield root
+    elif source == "modules":
+        yield from module_roots(base=base)
     else:
         raise ValueError("资料类别无效")
 
 
-def _files(root: Path):
+def _files(root: Path, exts: tuple[str, ...] = (".txt", ".rst", ".md")):
     with os.scandir(root) as entries:
         for entry in entries:
             if entry.name.startswith(".") or entry.is_symlink() or entry.is_junction():
                 continue
             if entry.is_dir(follow_symlinks=False):
                 if entry.name.lower() not in {"output", "logs", "runs", "build", "_static", "_images"}:
-                    yield from _files(Path(entry.path))
-            elif entry.name.lower().endswith((".txt", ".rst", ".md")):
+                    yield from _files(Path(entry.path), exts=exts)
+            elif entry.name.lower().endswith(exts):
                 yield Path(entry.path)
 
 
-@lru_cache(maxsize=3)
-def _catalog(root: Path):
-    # File names only. Recheck the path on opening and never cache the contents.
-    return tuple(_files(root))
+def _dir_fingerprint(root: Path) -> tuple[tuple[str, int], ...]:
+    items: list[tuple[str, int]] = []
+    try:
+        items.append((str(root), root.stat().st_mtime_ns))
+        with os.scandir(root) as entries:
+            for entry in sorted(entries, key=lambda e: e.name.lower()):
+                if entry.name.startswith(".") or entry.is_symlink() or entry.is_junction():
+                    continue
+                if entry.is_dir(follow_symlinks=False):
+                    if entry.name.lower() not in {"output", "logs", "runs", "build", "_static", "_images"}:
+                        try:
+                            items.append((entry.path, Path(entry.path).stat().st_mtime_ns))
+                        except OSError:
+                            pass
+    except OSError:
+        pass
+    return tuple(items)
+
+
+def _catalog(root: Path, exts: tuple[str, ...] = (".txt", ".rst", ".md")):
+    # File names only, invalidated automatically when top-level/subdir mtimes change.
+    key = f"{root}|{','.join(exts)}"
+    fp = _dir_fingerprint(root)
+    cached = _CATALOG_CACHE.get(key)
+    if cached is not None and cached[0] == fp:
+        return cached[1]
+    result = tuple(_files(root, exts=exts))
+    _CATALOG_CACHE[key] = (fp, result)
+    return result
 
 
 def _read(root, path):
@@ -82,11 +113,18 @@ def search(base: Path, source: Source, query: str):
 
     def rank(pair):
         _, path = pair
-        stem = path.name.lower().removesuffix(".txt").removesuffix(".rst").removesuffix(".md")
+        stem = (
+            path.name.lower()
+            .removesuffix(".txt")
+            .removesuffix(".rst")
+            .removesuffix(".md")
+            .removesuffix(".json")
+        )
         return (0 if stem == term else 1 if term in stem else 2, path.as_posix())
 
+    exts = _MODULE_EXTS if source == "modules" else (".txt", ".rst", ".md")
     hits = []
-    files = ((root, path) for root in roots for path in _catalog(root))
+    files = ((root, path) for root in roots for path in _catalog(root, exts=exts))
     for root, path in sorted(files, key=rank):
         try:
             content = _read(root, path)
@@ -99,10 +137,19 @@ def search(base: Path, source: Source, query: str):
         if index is None:
             continue
         excerpt = "\n".join(line[:200] for line in lines[max(0, index - 1) : index + 3])
-        hits.append({"path": path.relative_to(base).as_posix(), "line": index + 1, "excerpt": excerpt})
+        try:
+            rel_display = path.relative_to(base).as_posix()
+        except ValueError:
+            rel_display = path.relative_to(root).as_posix()
+        hits.append({"path": rel_display, "line": index + 1, "excerpt": excerpt})
         if len(hits) == MAX_HITS:
             break
-    return {"available": bool(roots), "source": source, "hits": hits}
+    response = {"available": bool(roots), "source": source, "hits": hits}
+    if source in ("docs", "demos"):
+        warnings = conflict_warnings_for_query(query, base=base)
+        if warnings:
+            response["customModuleWarnings"] = warnings
+    return response
 
 
 def _safe_subpath(rel: str) -> list[str]:
@@ -134,12 +181,16 @@ def list_entries(base: Path, source: Source, subdir: str = "", pattern: str = ""
             return fnmatch.fnmatch(low, needle) or fnmatch.fnmatch(Path(low).name, needle)
         return needle in low
 
+    allowed_exts = _MODULE_EXTS if source == "modules" else _DOC_EXTS
     entries = []
     for root in roots:
         target = root
-        rel_root = root.relative_to(base).parts
+        try:
+            rel_root = root.relative_to(base).parts
+        except ValueError:
+            rel_root = ()
         # Allow callers to pass either path relative to source root or relative to base
-        effective_parts = parts[len(rel_root) :] if parts[: len(rel_root)] == list(rel_root) else parts
+        effective_parts = parts[len(rel_root) :] if rel_root and parts[: len(rel_root)] == list(rel_root) else parts
         valid = True
         for part in effective_parts:
             target = target / part
@@ -148,9 +199,14 @@ def list_entries(base: Path, source: Source, subdir: str = "", pattern: str = ""
                 break
         if not valid:
             continue
+        def _rel(item_p: Path) -> str:
+            try:
+                return item_p.relative_to(base).as_posix()
+            except ValueError:
+                return item_p.relative_to(root).as_posix()
         if is_glob and not effective_parts:
-            for item_path in sorted(_catalog(target), key=lambda p: p.as_posix().lower()):
-                rel = item_path.relative_to(base).as_posix()
+            for item_path in sorted(_catalog(target, exts=allowed_exts), key=lambda p: p.as_posix().lower()):
+                rel = _rel(item_path)
                 if not matches(rel):
                     continue
                 entries.append({"path": rel, "kind": "file"})
@@ -165,17 +221,17 @@ def list_entries(base: Path, source: Source, subdir: str = "", pattern: str = ""
                 is_dir = item.is_dir(follow_symlinks=False)
                 if is_dir and item.name.lower() in {"output", "logs", "runs", "build", "_static", "_images"}:
                     continue
-                if not is_dir and not item.name.lower().endswith((".txt", ".rst", ".md", ".wsf", ".inc")):
+                if not is_dir and not item.name.lower().endswith(allowed_exts):
                     continue
-                rel = Path(item.path).relative_to(base).as_posix()
+                rel = _rel(Path(item.path))
                 if not matches(rel):
                     continue
                 entries.append({"path": rel, "kind": "dir" if is_dir else "file"})
                 if len(entries) >= limit:
                     return {"available": True, "source": source, "entries": entries, "truncated": True}
         if needle and not effective_parts and len(entries) == before:
-            for item_path in sorted(_catalog(target), key=lambda p: p.as_posix().lower()):
-                rel = item_path.relative_to(base).as_posix()
+            for item_path in sorted(_catalog(target, exts=allowed_exts), key=lambda p: p.as_posix().lower()):
+                rel = _rel(item_path)
                 if not matches(rel):
                     continue
                 entries.append({"path": rel, "kind": "file"})
@@ -194,11 +250,15 @@ def read_excerpt(base: Path, source: Source, rel_path: str, start_line: int = 1,
     roots = list(_sources(base, source))
     if not roots:
         return {"available": False, "source": source, "error": "本地资料目录不存在"}
+    allowed_exts = _MODULE_EXTS if source == "modules" else _DOC_EXTS
     for root in roots:
-        rel_root = list(root.relative_to(base).parts)
-        effective_parts = parts[len(rel_root) :] if parts[: len(rel_root)] == rel_root else parts
+        try:
+            rel_root = list(root.relative_to(base).parts)
+        except ValueError:
+            rel_root = []
+        effective_parts = parts[len(rel_root) :] if rel_root and parts[: len(rel_root)] == rel_root else parts
         candidate = root.joinpath(*effective_parts)
-        if not candidate.name.lower().endswith((".txt", ".rst", ".md", ".wsf", ".inc")):
+        if not candidate.name.lower().endswith(allowed_exts):
             raise ValueError("仅支持读取文本资料文件")
         try:
             candidate.relative_to(root)
@@ -213,10 +273,14 @@ def read_excerpt(base: Path, source: Source, rel_path: str, start_line: int = 1,
         total = len(lines)
         end_line = min(total, start_line + max_lines - 1)
         snippet = "\n".join(f"{idx}: {lines[idx - 1][:240]}" for idx in range(start_line, end_line + 1))
+        try:
+            rel_display = candidate.relative_to(base).as_posix()
+        except ValueError:
+            rel_display = candidate.relative_to(root).as_posix()
         return {
             "available": True,
             "source": source,
-            "path": candidate.relative_to(base).as_posix(),
+            "path": rel_display,
             "totalLines": total,
             "startLine": start_line,
             "endLine": end_line,
@@ -230,7 +294,7 @@ if __name__ == "__main__":
 
     cli = argparse.ArgumentParser(description="离线检索本地 AFSIM 文档或示例")
     cli.add_argument("query", help="需要匹配的术语")
-    cli.add_argument("--source", choices=("docs", "demos"), default="docs")
+    cli.add_argument("--source", choices=("docs", "demos", "modules"), default="docs")
     cli.add_argument("--context", action="store_true", help="显示匹配行的上下文")
     args = cli.parse_args()
     try:

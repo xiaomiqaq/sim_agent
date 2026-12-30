@@ -3,7 +3,7 @@
 Skips the main manager agent and planner-agent by pre-seeding authoritative Meta-data
 and Plan versions inside a clean output folder under test_output/afsim_eval/, then
 invokes author_agent() directly against the configured OpenAI-compatible model and
-local AFSIM executables (scenario_check.exe / mission.exe).
+local AFSIM executable (mission.exe).
 
 Usage examples:
   uv run --project deep_agent --locked python -m deep_agent.eval_afsim_agent --list
@@ -133,7 +133,7 @@ def build_cases() -> list[EvalCase]:
             metadata=MetadataRequest(
                 title="L1-单站定时监控",
                 missionGoal="中立监测站 station_1 每 20 秒输出一次仿真时间与位置日志",
-                successCriteria=["scenario_check.exe 通过", "mission.exe 正常完成 120 秒", "stdout 包含 STATION_TICK"],
+                successCriteria=["静态与对齐校验通过", "mission.exe 正常完成 120 秒", "stdout 包含 STATION_TICK"],
                 deployment=[
                     dict(
                         name="station_1",
@@ -282,7 +282,7 @@ def build_cases() -> list[EvalCase]:
                 "仿真时长 1200 秒。配置红方双机 red_lead、red_wing（配搜索传感器与反舰武器）和蓝方驱逐舰 blue_ddg（配防空传感器与防空武器）。"
                 "为 red_lead 编写 WSF_SCRIPT_PROCESSOR：当探测到 blue_ddg 且距离小于 60 km 时调用武器发射接口并在 stdout 打印 WEAPON_LAUNCH 及距离。"
                 "武器和脚本语法不确定时，务必先用 lookup_reference 查阅本地 afsim_doc 和 afsim_demos 中的真实示例。"
-                "完成后调用 finish_project 通过 scenario_check.exe 校验，再调用 run_simulation 自动运行 mission.exe。"
+                "完成后调用 finish_project 完成静态与对齐校验，再调用 run_simulation 直接运行 mission.exe。"
             ),
             expect_stdout="WEAPON_LAUNCH",
             min_stdout_hits=1,
@@ -591,8 +591,8 @@ def evaluate_outcome(case: EvalCase, row: dict[str, Any]) -> tuple[str, list[str
         return "ERROR", [row["exception"]]
     if not row["published"]:
         reasons.append("未成功发布 WSF 版本")
-    if row["checkStatus"] not in ("passed", "not_configured"):
-        reasons.append(f"语法校验状态异常: {row['checkStatus']}")
+    if row["checkStatus"] not in ("ready", "passed", "not_configured"):
+        reasons.append(f"静态校验状态异常: {row['checkStatus']}")
     if row["runStatus"] != "succeeded" or row["exitCode"] != 0:
         reasons.append(f"仿真未成功: status={row['runStatus']}, exit={row['exitCode']}")
     if case.min_detections and row["detections"] < case.min_detections:
@@ -756,7 +756,7 @@ def render_markdown_report(meta: dict[str, Any], rows: list[dict[str, Any]]) -> 
         "",
         "## 汇总评分表",
         "",
-        "| 用例 | 难度 | 结果 | 耗时(s) | 文件数 | 区域对齐 | 语法校验 | 校验重试 | 仿真状态 / Exit | 探测 | 武器事件 | 脚本日志命中 | Skill | 文档检索 |",
+        "| 用例 | 难度 | 结果 | 耗时(s) | 文件数 | 区域对齐 | 静态校验 | 校验重试 | 仿真状态 / Exit | 探测 | 武器事件 | 脚本日志命中 | Skill | 文档检索 |",
         "| --- | --- | --- | ---: | ---: | :---: | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: |",
     ]
     for r in rows:

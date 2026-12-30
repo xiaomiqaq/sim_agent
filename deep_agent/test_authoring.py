@@ -33,11 +33,11 @@ class AuthoringTests(unittest.IsolatedAsyncioTestCase):
         )
         self.draft = Draft(self.project, self.root)
 
-    def test_admin_checker_paths(self):
+    def test_admin_executable_paths(self):
         with self.assertRaises(ValueError):
-            configured("scenario_check.exe")
-        wsl = "/mnt/c/bin/scenario_check.exe"
-        expected = Path("C:/bin/scenario_check.exe")
+            configured("mission.exe")
+        wsl = "/mnt/c/bin/mission.exe"
+        expected = Path("C:/bin/mission.exe")
         self.assertEqual(configured(wsl), expected if expected.is_absolute() else Path(wsl))
 
     async def test_nested_write_clone_edit_and_verification(self):
@@ -45,7 +45,7 @@ class AuthoringTests(unittest.IsolatedAsyncioTestCase):
         d.write("scenario.txt", "include_once config/time/main.txt\n")
         d.write("config/time/main.txt", "end_time 7 sec\n")
         saved = await d.publish()
-        self.assertEqual(saved["check"]["status"], "not_configured")
+        self.assertEqual(saved["check"]["status"], "ready")
         self.assertFalse(self.project.read()["runs"])
         with self.assertRaises(ValueError):
             d.write("extra.txt", "test")
@@ -94,20 +94,9 @@ class AuthoringTests(unittest.IsolatedAsyncioTestCase):
         self.draft.remove("unused.txt")
         self.assertFalse((self.root / "unused.txt").exists())
         self.draft.write("scenario.txt", "end_time 5 sec")
-        started, release = asyncio.Event(), asyncio.Event()
-
-        async def checking(*args):
-            started.set()
-            await release.wait()
-            return {"status": "passed"}
-
-        with patch("deep_agent.authoring.check_inputs", checking):
-            save = asyncio.create_task(tools["finish_project"].ainvoke({"summary": "计时工程"}))
-            await asyncio.wait_for(started.wait(), 5)
-            delete = asyncio.create_task(tools["remove_file"].ainvoke({"path": "scenario.txt"}))
-            await asyncio.sleep(0)
-            release.set()
-            saved, removed = await asyncio.gather(save, delete)
+        save = asyncio.create_task(tools["finish_project"].ainvoke({"summary": "计时工程"}))
+        delete = asyncio.create_task(tools["remove_file"].ainvoke({"path": "scenario.txt"}))
+        saved, removed = await asyncio.gather(save, delete)
         self.assertTrue(json.loads(saved)["ok"])
         self.assertFalse(json.loads(removed)["ok"])
         self.assertEqual(self.draft.read("scenario.txt"), "end_time 5 sec")
@@ -115,9 +104,11 @@ class AuthoringTests(unittest.IsolatedAsyncioTestCase):
     async def test_failed_check_can_be_fixed(self):
         self.draft.write("scenario.txt", "end_time 3 sec")
         with patch(
-            "deep_agent.authoring.check_inputs", return_value={"status": "failed", "log": "sample"}
+            "deep_agent.authoring.validate_project_requirements", return_value="缺少必选模块配置"
         ):
-            self.assertFalse((await self.draft.publish())["ok"])
+            failed = await self.draft.publish()
+            self.assertFalse(failed["ok"])
+            self.assertIn("缺少必选模块配置", failed["error"])
         self.assertEqual(self.project.read()["sceneRef"], "meta-authoring")
         self.assertIsNone(self.project.read()["scenarioId"])
         self.draft.edit("scenario.txt", "3 sec", "4 sec")
@@ -133,9 +124,7 @@ class AuthoringTests(unittest.IsolatedAsyncioTestCase):
             draft.write("scenario.txt", forbidden)
             if "config/t.txt" in forbidden:
                 draft.write("config/t.txt", "# ok\n")
-            with patch("deep_agent.authoring.check_inputs") as checker:
-                result = await draft.publish()
-                checker.assert_not_called()
+            result = await draft.publish()
             self.assertEqual(result["check"]["status"], "source_only")
             self.assertEqual(result["sceneRef"], "meta-authoring")
             self.assertEqual(self.project.read()["scene"], VIEW)
@@ -173,12 +162,10 @@ class AuthoringTests(unittest.IsolatedAsyncioTestCase):
             "config/run.txt",
             "event_output\n   file events.evt\n   enable all\nend_event_output\nend_time 10 min\n",
         )
-        with patch("deep_agent.authoring.check_inputs", return_value={"status": "passed"}) as checker:
-            result = await draft.publish("战术脚本测试")
-            checker.assert_called_once()
+        result = await draft.publish("战术脚本测试")
         self.assertTrue(result["ok"])
         self.assertEqual(result["endTimeSeconds"], 600)
-        self.assertEqual(result["check"]["status"], "passed")
+        self.assertEqual(result["check"]["status"], "ready")
 
     async def test_publish_requires_plan_for_current_metadata(self):
         previous = self.project.snapshot()
@@ -238,9 +225,7 @@ class AuthoringTests(unittest.IsolatedAsyncioTestCase):
         )
         draft = Draft(self.project, self.root / "aligned")
         draft.write("scenario.txt", "end_time 60 sec\nplatform blue_1 WSF_PLATFORM\nend_platform\n")
-        with patch("deep_agent.authoring.check_inputs") as checker:
-            res = await draft.publish()
-            checker.assert_not_called()
+        res = await draft.publish()
         self.assertFalse(res["ok"])
         self.assertIn("red_ship", res["error"])
         self.assertIn("route", res["error"])
@@ -274,9 +259,7 @@ class AuthoringTests(unittest.IsolatedAsyncioTestCase):
                 ]
             ),
         )
-        with patch("deep_agent.authoring.check_inputs", return_value={"status": "passed"}) as checker:
-            ok_res = await draft.publish("对齐通过")
-            checker.assert_called_once()
+        ok_res = await draft.publish("对齐通过")
         self.assertTrue(ok_res["ok"])
         self.assertEqual(ok_res["alignment"]["zonesFound"], 1)
         self.assertEqual(ok_res["alignment"]["routesFound"], 1)

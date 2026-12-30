@@ -11,6 +11,7 @@ from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import Field
 
+from .module_registry import detect_active_module_ids, read_module_entry, render_catalog
 from .scenario import Input
 from .simulation import read_run_log
 from .storage import dump
@@ -126,6 +127,7 @@ def analysis_agent(model, project):
                         "missionGoal": data.get("missionGoal") or (scene or {}).get("missionGoal", ""),
                         "successCriteria": data.get("successCriteria")
                         or (scene or {}).get("successCriteria", []),
+                        "analysisRequirements": (scene or {}).get("analysisRequirements", []),
                         "round": (iteration or {}).get("round"),
                         "strategy": (iteration or {}).get("strategy", ""),
                         "plan": (iteration or {}).get("plan"),
@@ -149,6 +151,18 @@ def analysis_agent(model, project):
                 except (ValueError, OSError) as exc:
                     return dump({"ok": False, "error": str(exc)})
 
+            @tool
+            async def read_module(
+                moduleId: str = "",
+                section: Literal["all", "overview", "config", "output", "troubleshooting", "example"] = "all",
+                query: str = "",
+            ) -> str:
+                """List custom AFSIM modules or read one module's output definition and limitations."""
+                try:
+                    return dump(read_module_entry(moduleId, section, query, settings=project.settings))
+                except (ValueError, OSError) as exc:
+                    return dump({"ok": False, "error": str(exc)})
+
             @tool(args_schema=SaveAnalysisInput)
             async def save_analysis(**kwargs) -> str:
                 """Persist the structured round analysis verdict, failure reason, and iteration advice."""
@@ -165,10 +179,18 @@ def analysis_agent(model, project):
                     return AIMessage(content="Analyzed")
                 return await handler(request)
 
+            snap = project.snapshot()
+            latest_run = (snap.get("runs") or [None])[0]
+            active_ids = detect_active_module_ids(
+                latest_run, snap.get("scene"), settings=project.settings
+            )
+            analyst_prompt = PROMPT + render_catalog(
+                "analyst", project.settings, active_modules=active_ids
+            )
             agent = create_agent(
                 model=model,
-                system_prompt=PROMPT,
-                tools=[read_run_context, read_run_logs, save_analysis],
+                system_prompt=analyst_prompt,
+                tools=[read_run_context, read_run_logs, read_module, save_analysis],
                 middleware=[finish_after_save, ModelCallLimitMiddleware(run_limit=10)],
                 checkpointer=InMemorySaver(),
             )

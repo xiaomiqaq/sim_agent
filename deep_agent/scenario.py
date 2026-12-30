@@ -78,10 +78,20 @@ class Scene(Input):
     areas: list[Area]
 
 
+class AnalysisRequirement(Input):
+    type: str = Field(min_length=1, max_length=100)
+    metrics: list[str] = Field(default_factory=list, max_length=20)
+    provider: str = Field(default="", max_length=120)
+    required: bool = True
+    parameters: dict = Field(default_factory=dict)
+    note: str = Field(default="", max_length=500)
+
+
 class Preview(Scene):
     purpose: str = ""
     missionGoal: str = Field(default="", max_length=2000)
     successCriteria: list[str] = Field(default_factory=list, max_length=20)
+    analysisRequirements: list[AnalysisRequirement] = Field(default_factory=list, max_length=10)
 
 
 class ScenePatch(Input):
@@ -89,6 +99,7 @@ class ScenePatch(Input):
     purpose: str | None = Field(None, max_length=2000)
     missionGoal: str | None = Field(None, max_length=2000)
     successCriteria: list[str] | None = Field(None, max_length=20)
+    analysisRequirements: list[AnalysisRequirement] | None = Field(default=None, max_length=10)
     upsertPlatforms: list[PlatformUpdate] = Field(default_factory=list)
     removePlatforms: list[str] = Field(default_factory=list)
     upsertAreas: list[Area] = Field(default_factory=list)
@@ -130,6 +141,8 @@ def normalize_scene(request):
         scene["missionGoal"] = request.missionGoal.strip()
     if getattr(request, "successCriteria", None):
         scene["successCriteria"] = [c.strip() for c in request.successCriteria if c.strip()]
+    if getattr(request, "analysisRequirements", None):
+        scene["analysisRequirements"] = [r.model_dump() for r in request.analysisRequirements]
     warnings = []
     for i, p in enumerate(request.deployment):
         kind = p.archetype or classify(p.name + " " + p.type)
@@ -189,6 +202,8 @@ def apply_scene_patch(current_scene: dict, patch: ScenePatch, parent_ref: str | 
         scene["missionGoal"] = patch.missionGoal.strip()
     if patch.successCriteria is not None:
         scene["successCriteria"] = [c.strip() for c in patch.successCriteria if c.strip()]
+    if patch.analysisRequirements is not None:
+        scene["analysisRequirements"] = [r.model_dump() for r in patch.analysisRequirements]
 
     # Update areas first so platform targetArea references can resolve against updated areas.
     remove_areas = set(patch.removeAreas)

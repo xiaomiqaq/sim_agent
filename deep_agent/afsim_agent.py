@@ -12,15 +12,12 @@ from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableConfig, RunnableLambda
 from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.errors import GraphRecursionError
 from pydantic import Field
 
 from .authoring import Draft
 from .coverage import CoverageRequest
-from .scenario import Input
-from .simulation import Run, read_run_log, simulate
-from .storage import dump
-from .study_agent import reference_agent
-
+from .module_registry import read_module_entry, render_catalog
 from .scenario import Input
 from .simulation import Run, read_run_log, simulate
 from .skills_loader import list_skill_files as _list_skill_files
@@ -30,14 +27,14 @@ from .study_agent import reference_agent
 
 PROMPT = """You are afsim-agent, a senior AFSIM 2.9.0 simulation engineer.
 Your job is to translate authoritative scene metadata and mission plans into clean, modular,
-runnable multi-file WSF projects, pass scenario_check.exe, and execute mission.exe automatically
-(unless explicitly instructed source-only / check-only).
+runnable multi-file WSF projects, pass static/alignment/module-requirement checks, and execute
+mission.exe directly (mission.exe validates syntax and runs simulation; unless explicitly instructed source-only).
 
 ## Golden Rule (Skill-first, progressive disclosure)
 Never invent WSF syntax from memory. Always start from verified templates and references in
 `afsim-generate` Skill (fast, local, zero extra context bloat):
 1. Call `read_metadata` first to inspect all authoritative platforms, coordinates, speeds (m/s!),
-   routes, sensors, weapons, behaviors, engagements, and areas.
+   routes, sensors, weapons, behaviors, engagements, areas, and `analysisRequirements`.
 2. Before writing WSF files, consult verified Skill templates using `read_skill`:
    - Quick start & traps: `read_skill("refs/quick-ref.md")`
    - Available templates: `list_skill_files("templates")`
@@ -45,11 +42,16 @@ Never invent WSF syntax from memory. Always start from verified templates and re
    - Track link + dynamic script processor: `read_skill("templates/processor/script_processor.txt")`
    - Explicit missile weapon: `read_skill("templates/weapon/explicit_missile.txt")`
    - Radar / geometric sensor: `read_skill("templates/sensor/radar_sensor.txt")` or `geometric_sensor.txt`
-3. For specialized APIs or official demos not covered by Skill templates, call `lookup_reference`
-   with concise English keywords (e.g. `WSF_RADAR_SENSOR`, `GoToLocation`, `WsfWeapon`).
-4. When `scenario_check.exe` reports an error, FIRST call `read_skill("refs/errors-ref.md", query="<keyword>")`
-   (and `memory/cold/lesson-index.md` / `lesson-root-causes.md` if an `[Exxx]` matches) to fix the
-   root cause accurately with `edit_file`. Do NOT replace `processor ... WSF_SCRIPT_PROCESSOR` with `script`.
+3. If `analysisRequirements` or the user asks for a custom module listed in Installed Custom AFSIM
+   Modules below (such as `c100217.sensor_coverage`), call `read_module(moduleId, section="config")`
+   first and use its registered tool (e.g. `configure_sensor_coverage`). Do not mix up official similar
+   keywords or add dummy platforms like `TARGET_PT`.
+4. For specialized official APIs or demos not covered by Skill templates or custom modules, call
+   `lookup_reference` with concise English keywords (e.g. `WSF_RADAR_SENSOR`, `GoToLocation`, `WsfWeapon`).
+5. When `mission.exe` reports a syntax or runtime error, inspect `moduleHints` (if present),
+   `read_simulation_log`, and `read_skill("refs/errors-ref.md", query="<keyword>")` (plus
+   `memory/cold/lesson-index.md` / `lesson-root-causes.md` if an `[Exxx]` matches) to fix the root
+   cause accurately with `edit_file`. Do NOT replace `processor ... WSF_SCRIPT_PROCESSOR` with `script`.
 
 ## Engineering & Alignment Standards
 - Modular layout from project root (`scenario.txt` using static `include_once`, NO trailing semicolons `;`):
@@ -58,15 +60,13 @@ Never invent WSF syntax from memory. Always start from verified templates and re
   - `sensors/` (when separate sensor types are helpful)
   - `platforms/` (`platform_type` with `internal_link data_mgr` -> `WSF_TRACK_PROCESSOR` and `WSF_SCRIPT_PROCESSOR`)
   - `scenario/` (platform instances, exact coordinates, speeds with explicit `m/s` or converted `kts`, full routes)
-  - `config/` (`random_seed`, `event_output` to `events.evt` with `enable all`, single `end_time` 1..86400 sec)
+  - `config/` (`random_seed` as integer only, `event_output` to `events.evt` with `enable all`, single `end_time` 1..86400 sec)
+- Common syntax reminders: use `position` (never `lat_lon_position`); put `speed` inside `route` waypoints (never directly inside `mover WSF_AIR_MOVER`).
 - Safety: UTF-8 text only (.txt/.wsf/.inc/.md). Never use `file_path`, `FileIO`, `System`, absolute host paths, or `..`.
 - Revisions: call `load_version(scenarioId)` first, then `read_file` and `edit_file` while preserving modular structure.
-- For C100217 sensor area coverage, call configure_sensor_coverage on the completed draft before
-  finish_project. Use the exact platform and sensor instance names. Preserve an existing block
-  on revisions or edit it in place. Only report measured results from summary.coverage.
-- Call `finish_project` after writing (`finish_project` checks include tree, metadata alignment, and `scenario_check.exe`).
-- Once `finish_project` succeeds, call `run_simulation(scenarioId, strategy)` automatically. On runtime failure,
-  call `read_simulation_log`, fix in a fresh version via `load_version`, and re-run (max 2 runs per task).
+- Call `finish_project` after writing (`finish_project` runs tree, metadata alignment, and module requirement checks).
+- Once `finish_project` succeeds, call `run_simulation(scenarioId, strategy)` automatically. On `mission.exe`
+  syntax/runtime failure, read logs, fix in a fresh version via `load_version`, and re-run (max 3 runs per task).
 - Only verified tool receipts prove saved versions or completed runs. Never fabricate outcomes."""
 
 
@@ -157,12 +157,12 @@ def draft_tools(draft_or_box, librarian, allow_run=True):
 
     @tool(args_schema=CoverageRequest)
     async def configure_sensor_coverage(**kwargs) -> str:
-        """Append one C100217 radar or EO/IR area coverage request to a draft before publishing."""
+        """Configure C100217 coverage using a fixed global zone name or a center and dimensions."""
         return await safe(CoverageRequest(**kwargs).attach, state_box["draft"])
 
     @tool(args_schema=PublishInput)
     async def finish_project(summary: str = "") -> str:
-        """Validate with scenario_check.exe and save this WSF source version, keeping authoritative metadata intact."""
+        """Run static tree, metadata alignment, and module requirement checks, then save this WSF source version."""
         async def _publish():
             result = await state_box["draft"].publish(summary)
             if result.get("ok"):
@@ -180,6 +180,19 @@ def draft_tools(draft_or_box, librarian, allow_run=True):
     async def read_skill(path: str = "SKILL.md", query: str = "", startLine: int = 1, maxLines: int = 140) -> str:
         """Read a Skill file or search inside it (e.g. refs/quick-ref.md, refs/errors-ref.md, templates/...)."""
         return await safe(_read_skill_file, path, query, startLine, maxLines)
+
+    @tool
+    async def read_module(
+        moduleId: str = "",
+        section: Literal["all", "overview", "config", "output", "troubleshooting", "example"] = "all",
+        query: str = "",
+    ) -> str:
+        """List/search custom AFSIM modules (empty moduleId) or read one module's guide, schema, and examples."""
+        return await safe(
+            lambda: read_module_entry(
+                moduleId, section, query, settings=state_box["draft"].project.settings
+            )
+        )
 
     @tool
     async def lookup_reference(question: str) -> str:
@@ -202,8 +215,8 @@ def draft_tools(draft_or_box, librarian, allow_run=True):
     async def run_simulation(scenarioId: str, strategy: str = "") -> str:
         """Execute a published WSF version using AFSIM mission.exe and return the recorded run result."""
         async def _run():
-            if state_box["runs"] >= 2:
-                raise ValueError("本次工程编写任务已达到最大仿真尝试次数（2 次），请先汇报结果")
+            if state_box["runs"] >= 3:
+                raise ValueError("本次工程编写任务已达到最大仿真尝试次数（3 次），请先汇报结果")
             state_box["runs"] += 1
             record = await simulate(
                 state_box["draft"].project,
@@ -230,6 +243,7 @@ def draft_tools(draft_or_box, librarian, allow_run=True):
         read_metadata,
         list_skill_files,
         read_skill,
+        read_module,
         write_file,
         edit_file,
         remove_file,
@@ -287,38 +301,48 @@ def author_agent(model, project, references):
                 async def finish_when_done(request, handler):
                     if state_box["last_run"] and state_box["last_run"].get("status") == "succeeded":
                         return AIMessage(content="Saved and simulated")
+                    if state_box["runs"] >= 3 and state_box["last_run"] is not None:
+                        return AIMessage(content="Stopped after max simulation attempts")
                     if require_approval and state_box["receipt"]:
                         return AIMessage(content="Saved")
                     return await handler(request)
 
                 librarian = reference_agent(model, references)["runnable"] if references else None
+                author_prompt = PROMPT + render_catalog("author", project.settings)
                 agent = create_agent(
                     model=model,
-                    system_prompt=PROMPT,
+                    system_prompt=author_prompt,
                     tools=draft_tools(state_box, librarian, allow_run=not require_approval),
                     middleware=[finish_when_done, ModelCallLimitMiddleware(run_limit=30)],
                     checkpointer=InMemorySaver(),
                 )
                 sub_config = {
                     **config,
-                    "recursion_limit": max(int(config.get("recursion_limit") or 0), 90),
+                    "recursion_limit": max(int(config.get("recursion_limit") or 0), 160),
                 }
-                result = await agent.ainvoke({"messages": state["messages"][-1:]}, sub_config)
+                recursion_error = None
+                try:
+                    result = await agent.ainvoke({"messages": state["messages"][-1:]}, sub_config)
+                except GraphRecursionError as exc:
+                    recursion_error = f"afsim-agent 达到步数上限（{exc}）"
+                    result = {"messages": [AIMessage(content=recursion_error)]}
                 if state_box["receipt"]:
                     receipt = {**state_box["receipt"]}
                     if state_box["last_run"]:
                         receipt["run"] = state_box["last_run"]
+                    if recursion_error:
+                        receipt["note"] = recursion_error
                 else:
                     receipt = {
                         "ok": False,
                         "persisted": False,
-                        "error": "未保存任何场景版本",
+                        "error": recursion_error or "未保存任何场景版本",
                         "note": result["messages"][-1].text[:500],
                     }
                 return {"messages": [AIMessage(content=dump(receipt))], "structured_response": receipt}
 
     return {
         "name": "afsim-agent",
-        "description": "Author modular multi-file WSF projects (preferring WSF_SCRIPT_PROCESSOR), verify via scenario_check.exe, and run via mission.exe. Uses isolated reference search for afsim_doc and afsim_demos.",
+        "description": "Author modular multi-file WSF projects (preferring WSF_SCRIPT_PROCESSOR), run static/alignment/module checks, and execute directly via mission.exe. Uses isolated reference search for docs, demos, and custom modules.",
         "runnable": RunnableLambda(author),
     }

@@ -142,7 +142,7 @@ test("Deep Agents runs the Python AG-UI and checkpoint path in an isolated app",
   assert.ok(requests[0].messages.some(m => m.role === "assistant" && m.content === "旧版回复"))
   assert.match(requests[0].messages[0].content, /AFSIM Planner/)
   assert.deepEqual(requests[0].tools.map(t=>t.function.name).sort(),
-    ["addBlueForce","analyzeRun","createMetadata","getProjectState","previewScenario","readSkill","runScenario","searchBlueForce","task","updateMetadata","write_todos"])
+    ["addBlueForce","analyzeRun","createMetadata","getProjectState","previewScenario","readModule","readSkill","runScenario","searchBlueForce","task","updateMetadata","write_todos"])
   assert.ok(preview.some(e => e.type === "TEXT_MESSAGE_CONTENT" && e.delta.includes("预览完成")))
   assert.equal((await state()).project, null)
   assert.equal(requests.length, 3)
@@ -205,7 +205,7 @@ test("Deep Agents runs the Python AG-UI and checkpoint path in an isolated app",
   const authored = await run("保存")
   const writer = requests[authorStart+1]
   assert.deepEqual(writer.tools.map(t=>t.function.name).sort(),
-    ["configure_sensor_coverage","edit_file","finish_project","list_files","list_skill_files","load_version","lookup_reference","read_file","read_metadata","read_simulation_log","read_skill","remove_file","run_simulation","write_file"])
+    ["configure_sensor_coverage","edit_file","finish_project","list_files","list_skill_files","load_version","lookup_reference","read_file","read_metadata","read_module","read_simulation_log","read_skill","remove_file","run_simulation","write_file"])
   assert.doesNotMatch(JSON.stringify(writer.messages), /旧版测试消息/)
   const referenceRequest = requests.slice(authorStart).find(request =>
     JSON.stringify(request.tools.map(t=>t.function.name).sort()) === '["listReference","readReference","searchReference"]')

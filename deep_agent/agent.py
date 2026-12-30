@@ -13,6 +13,7 @@ from langchain_openai import ChatOpenAI
 
 from .afsim_agent import author_agent
 from .analysis_agent import analysis_agent
+from .module_registry import render_catalog
 from .planner_agent import planner_agent
 from .storage import HERE, RESOURCES
 from .study_agent import GUIDANCE, reference_agent
@@ -61,6 +62,9 @@ Automatic iteration limit per user request: up to {max_rounds} consecutive round
 mission goal is met or {max_rounds} rounds in this turn have completed, stop iterating and
 present a clear round-by-round comparison to the user.
 """
+    module_catalog = render_catalog("manager", project.settings)
+    if module_catalog:
+        prompt += module_catalog
     plain = model.model_copy(update={"model_kwargs": {}}) if response_format else model
     references = get("AFSIM_REFERENCE_SEARCH", "1") == "1"
     subagents = [

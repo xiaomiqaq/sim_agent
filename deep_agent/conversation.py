@@ -78,7 +78,7 @@ async def prepare(graph, config, state, user, decisions):
 
 async def run_graph(project, saver, state, user, decisions):
     graph = build_agent(project, saver, state["response"], force_approval=bool(decisions))
-    config = {"configurable": {"thread_id": project.key}, "recursion_limit": 80}
+    config = {"configurable": {"thread_id": project.key}, "recursion_limit": 120}
     resumed = state["pending"]
     data = await prepare(graph, config, state, user, decisions)
     if user:
@@ -167,7 +167,7 @@ def error_message(exc):
         return "无法连接模型服务，请检查 OPENAI_BASE_URL"
     if isinstance(exc, ValueError):
         return str(exc)[:400]
-    log.error("Deep Agents invocation failed (%s)", type(exc).__name__)
+    log.exception("Deep Agents invocation failed (%s)", type(exc).__name__)
     return "智能体执行异常，请检查模型服务和工程配置后重试"
 
 

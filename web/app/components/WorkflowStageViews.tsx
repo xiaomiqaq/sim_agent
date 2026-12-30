@@ -196,12 +196,12 @@ function RunPage({ threadId, project, runs }: { threadId?: string; project: Proj
 
   const fileNames = Object.keys(wsfBundle?.files ?? {})
   return <StagePage stage="run" status={ready ? "工程已就绪" : "等待想定"}>
-    {!ready ? <EmptyStage icon="03" title="等待生成可运行的 AFSIM 想定" description="afsim-agent 会根据权威 Meta-data 与当前策略编写模块化 WSF 工程、通过 scenario_check.exe 校验，并自动启动 mission.exe。" prompts={["根据当前规划编写并运行 AFSIM 想定", "查看当前 WSF 文件结构与校验结果", "查看最近一次运行的仿真日志"]} /> : <>
+    {!ready ? <EmptyStage icon="03" title="等待生成可运行的 AFSIM 想定" description="afsim-agent 会根据权威 Meta-data 与当前策略编写模块化 WSF 工程、完成静态与对齐校验，并直接启动 mission.exe。" prompts={["根据当前规划编写并运行 AFSIM 想定", "查看当前 WSF 文件结构与校验结果", "查看最近一次运行的仿真日志"]} /> : <>
       <div className="run-ready-banner">
         <span className="ready-mark">✓</span>
         <div>
           <b>{project?.scene?.title ?? project?.title ?? "AFSIM 想定"}</b>
-          <p>WSF 版本 {scenarioId || "已保存"} · {wsfBundle?.check?.status === "passed" ? "scenario_check.exe 语法校验通过" : wsfBundle?.check?.status === "source_only" ? "仅保存源码" : "校验状态见运行记录"}</p>
+          <p>WSF 版本 {scenarioId || "已保存"} · {wsfBundle?.check?.status === "ready" ? "静态与对齐校验通过，由 mission.exe 直接验证运行" : wsfBundle?.check?.status === "passed" ? "语法校验通过" : wsfBundle?.check?.status === "source_only" ? "仅保存源码" : "校验状态见运行记录"}</p>
         </div>
         <span className="ready-pill">{wsfBundle?.endTimeSeconds ? `${wsfBundle.endTimeSeconds}s` : "READY"}</span>
       </div>

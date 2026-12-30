@@ -1,0 +1,52 @@
+# Verified C100217 sensor_coverage example (WSF_RADAR_SENSOR + polygonal zone)
+platform_type SURVEY_AIR WSF_PLATFORM
+   side blue
+   mover WSF_AIR_MOVER
+   end_mover
+   sensor radar WSF_RADAR_SENSOR
+      on
+      reports_location
+      ignore_same_side
+      maximum_range 25 km
+      azimuth_field_of_view -180 deg 180 deg
+      elevation_field_of_view -90 deg 90 deg
+      one_m2_detect_range 20 km
+      transmitter
+         frequency 1 ghz
+         power 1 kw
+      end_transmitter
+      frame_time 1 s
+   end_sensor
+end_platform_type
+
+platform survey-1 SURVEY_AIR
+   route
+      position 30:03:00n 122:03:00e altitude 5000 m msl
+         speed 150 m/s
+      position 30:21:00n 122:21:00e altitude 5000 m msl
+         speed 150 m/s
+   end_route
+end_platform
+
+zone survey_area
+   polygonal
+   lat_lon
+   point 30:00:00n 122:00:00e
+   point 30:00:00n 122:24:00e
+   point 30:24:00n 122:24:00e
+   point 30:24:00n 122:00:00e
+end_zone
+
+sensor_coverage
+   platform survey-1
+   sensor radar
+   zone survey_area
+   sample_height 100 m
+   latitude_interval 0.05 deg
+   longitude_interval 0.05 deg
+   start_time 0 sec
+   stop_time 300 sec
+   update_interval 1 sec
+end_sensor_coverage
+
+end_time 300 sec

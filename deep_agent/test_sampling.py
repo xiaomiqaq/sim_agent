@@ -27,7 +27,7 @@ class SamplingTests(unittest.IsolatedAsyncioTestCase):
     async def test_preview_and_save(self):
         preview = await create_lesson(self.project, LessonRequest())
         self.assertFalse(preview["persisted"])
-        self.assertEqual(preview["check"]["status"], "not_configured")
+        self.assertEqual(preview["check"]["status"], "skipped")
         self.assertFalse(self.project.path.exists())
         saved = await create_lesson(self.project, LessonRequest(save=True))
         self.assertEqual(preview["inputSha256"], saved["inputSha256"])
@@ -44,15 +44,11 @@ class SamplingTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "不一致"):
             verify_lesson(self.project, saved["scenarioId"])
 
-    async def test_failed_check_does_not_save(self):
-        wrong = self.project.settings.root / "mission.exe"
-        wrong.touch()
-        self.project.settings.env["AFSIM_SCENARIO_CHECK_EXE"] = str(wrong)
-        with self.assertRaisesRegex(ValueError, "scenario_check.exe"):
-            await create_lesson(self.project, LessonRequest(save=True))
-        with patch("deep_agent.sampling.check_inputs", return_value={"status": "failed", "exitCode": 1}):
-            result = await create_lesson(self.project, LessonRequest(save=True))
-        self.assertFalse(result["ok"])
+    async def test_mission_direct_mode_skips_scenario_check(self):
+        result = await create_lesson(self.project, LessonRequest(save=False))
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["check"]["status"], "skipped")
+        self.assertEqual(result["check"]["mode"], "mission_direct")
         self.assertFalse(self.project.path.exists())
 
     def test_synthetic_log_evidence(self):

@@ -7,7 +7,8 @@ import re
 import tempfile
 from pathlib import Path
 
-from .sampling import check_inputs, write_inputs
+from .module_registry import validate_project_requirements
+from .sampling import write_inputs
 from .storage import dump, scoped, validate_id, version, write_json
 
 PREFIX = "wsf-"
@@ -93,7 +94,7 @@ def check_tree(files):
 
 # Writing source must never allow host path traversal, external include directories,
 # or host OS/file access inside WSF scripts. Legitimate WSF platform/mover/sensor/weapon/
-# WSF_SCRIPT_PROCESSOR definitions remain eligible for local scenario_check.exe & mission.exe.
+# WSF_SCRIPT_PROCESSOR definitions remain eligible for local mission.exe execution.
 _FORBIDDEN = (
     (re.compile(r"(?i)(?:^|\s)file_path\b"), "不允许使用 file_path 指向外部搜索目录"),
     (re.compile(r"(?i)\b(?:FileIO|System)\b"), "不允许在 WSF 脚本中调用宿主机文件系统或系统命令"),
@@ -129,6 +130,7 @@ def eligibility(files):
     for name, text in files.items():
         if name.lower().endswith(".md"):
             continue
+        in_coverage = False
         for i, raw in enumerate(text.splitlines(), 1):
             # Strip # and // comments for directive inspection
             line = raw.split("#", 1)[0].split("//", 1)[0].strip(" \t")
@@ -137,6 +139,15 @@ def eligibility(files):
             for pattern, message in _FORBIDDEN:
                 if pattern.search(line):
                     return None, f"{name} 第 {i} 行：{message}，仅保存源码"
+            low = line.casefold()
+            if re.match(r"^coverage\s+", low):
+                in_coverage = True
+                continue
+            if low == "end_coverage":
+                in_coverage = False
+                continue
+            if in_coverage:
+                continue
             end = _END_TIME.match(line)
             if end:
                 value = float(end[1]) * _TIME_SCALE[end[2].lower()]
@@ -150,7 +161,8 @@ def eligibility(files):
 
 _PLATFORM_DECL = re.compile(r"(?i)^platform\s+([A-Za-z0-9_.-]+)\s+[A-Za-z0-9_.-]+(?:\s|$)")
 _ROUTE_DECL = re.compile(r"(?i)^route\s*$")
-_ZONE_DECL = re.compile(r"(?i)^zone\s+([A-Za-z0-9_.-]+)\s*$")
+_ZONE_DECL = re.compile(r"(?i)^zone\s+([A-Za-z0-9_.-]+)(?:\s|$)")
+_GRID_START = re.compile(r"(?i)^(?:sub)?grid\s+[A-Za-z0-9_.-]+\s+[A-Za-z0-9_.-]+")
 _ASCII_IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
 
 
@@ -159,12 +171,46 @@ def check_metadata_alignment(files, scene):
     declared_platforms = []
     route_count = 0
     declared_zones = []
+    coverage_zones = set()
+    grid_zones = set()
     for name, text in files.items():
         if name.lower().endswith(".md"):
             continue
+        grid_depth = 0
+        in_coverage = False
+        in_sensor_coverage = False
         for raw in text.splitlines():
             line = raw.split("#", 1)[0].split("//", 1)[0].strip()
             if not line:
+                continue
+            low = line.casefold()
+            if low == "sensor_coverage":
+                in_sensor_coverage = True
+                continue
+            if low == "end_sensor_coverage":
+                in_sensor_coverage = False
+                continue
+            if in_sensor_coverage:
+                if zone := _ZONE_DECL.match(line):
+                    coverage_zones.add(zone[1])
+                continue
+            if re.match(r"^coverage\s+", low):
+                in_coverage = True
+                continue
+            if low == "end_coverage":
+                in_coverage = False
+                continue
+            if in_coverage:
+                continue
+            if _GRID_START.match(line):
+                grid_depth += 1
+                continue
+            if low in ("end_grid", "end_subgrid"):
+                grid_depth = max(0, grid_depth - 1)
+                continue
+            if grid_depth > 0:
+                if zone := _ZONE_DECL.match(line):
+                    grid_zones.add(zone[1])
                 continue
             if plat := _PLATFORM_DECL.match(line):
                 declared_platforms.append(plat[1])
@@ -187,6 +233,10 @@ def check_metadata_alignment(files, scene):
         "zonesFound": len(declared_zones),
     }
     issues = []
+    for name in sorted(coverage_zones.difference(declared_zones)):
+        issues.append(f"sensor_coverage 引用了未定义的 zone {name}")
+    for name in sorted(grid_zones.difference(declared_zones)):
+        issues.append(f"grid 引用了未定义的 zone {name}")
 
     if expected_platforms:
         found_lower = {p.casefold() for p in declared_platforms}
@@ -317,12 +367,10 @@ class Draft:
             alignment, mismatch = check_metadata_alignment(files, canonical)
             if mismatch:
                 return {"ok": False, "error": f"WSF 与权威 Meta-data 未对齐：{mismatch}", "alignment": alignment}
-            with tempfile.TemporaryDirectory(prefix="wsf-check-") as tmp:
-                folder = Path(tmp)
-                write_inputs(folder, files)
-                check = await check_inputs(self.project.settings.get("AFSIM_SCENARIO_CHECK_EXE"), folder)
-            if check["status"] == "failed":
-                return {"ok": False, "error": "语法校验失败，请修复草稿", "check": check}
+            req_error = validate_project_requirements(files, canonical, settings=self.project.settings)
+            if req_error:
+                return {"ok": False, "error": f"自定义分析模块要求未满足：{req_error}", "alignment": alignment}
+            check = {"status": "ready", "mode": "mission_direct"}
         ident = PREFIX + version()
         dest = project.file("scenarios", ident)
         dest.parent.mkdir(exist_ok=True, parents=True)
